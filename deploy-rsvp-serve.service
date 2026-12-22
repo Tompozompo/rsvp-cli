@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/home/tom/Documents/lumos-dir/rsvp-cli
-ExecStart=/usr/bin/python3 -m rsvp --serve
+ExecStart=/usr/bin/python3 -m rsvp --serve --watch-lumo
 Restart=on-failure
 RestartSec=2
 

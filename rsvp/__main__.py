@@ -18,6 +18,8 @@ def parse_args(argv=None):
     p.add_argument("--serve", action="store_true",
                    help="listen on 127.0.0.1:8766 and read text POSTed to /say")
     p.add_argument("--port", type=int, default=8766, help="port for --serve (default 8766)")
+    p.add_argument("--watch-lumo", action="store_true",
+                   help="with --serve: speak each finished Lumo desktop reply")
     return p.parse_args(argv)
 
 
@@ -29,6 +31,10 @@ def main(argv=None):
         speaker = Speaker(wpm=args.wpm, on_event=hub.publish)
         threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
                          daemon=True).start()
+        if args.watch_lumo:
+            from .watcher import LumoWatcher
+            watcher = LumoWatcher(speaker.say)
+            threading.Thread(target=watcher.run, daemon=True).start()
         print(f"rsvp listening on http://127.0.0.1:{args.port}/say", file=sys.stderr)
         try:
             speaker.run(forever=True)

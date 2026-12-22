@@ -11,6 +11,7 @@ being spoken — no timer interpolation, no boundary-event guessing.
 python3 -m rsvp "Some text to read." -w 300
 cat article.txt | python3 -m rsvp -w 350
 python3 -m rsvp --serve              # POST text to http://127.0.0.1:8766/say
+python3 -m rsvp --serve --watch-lumo # also speak each finished Lumo desktop reply
 curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say
 ```
 
@@ -44,6 +45,8 @@ so an MCP client (Lumo desktop: add an HTTP server at
 | `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`); emits utterance events |
 | `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /now` / `/events` (SSE), `POST /say`, `POST /mcp` |
 | `rsvp/mcp.py` | `McpHandler`, `handle_jsonrpc` — `initialize`, `tools/list`, `tools/call` (`speak`) |
+| `rsvp/lumo.py` | `AtspiSource`, `latest_reply` — reads the Lumo desktop transcript via AT-SPI |
+| `rsvp/watcher.py` | `LumoWatcher` — polls the transcript, speaks each finished reply once |
 | `rsvp/__main__.py` | CLI entry |
 | `tests/` | pytest: text, align, speech, view, server |
 
