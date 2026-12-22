@@ -29,7 +29,6 @@ input[type=text]{background:#fff;color:var(--ink);border:1px solid var(--rule);b
 .pane{border:1px solid var(--rule);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
 .pane h2{font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--acc)}
 .pane p{font-size:13px;color:var(--muted);line-height:1.55}
-.pane p b{color:var(--ink)}
 pre{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:10px 12px;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-x:auto;color:var(--ink)}
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -37,9 +36,6 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 .dot.on{background:var(--acc)}
 .dot.err{background:var(--hot)}
 .small{font-size:11.5px;color:var(--muted)}
-.tech{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.tech div{border:1px solid var(--rule);border-radius:6px;padding:10px 12px;background:var(--panel);font-size:12.5px;line-height:1.5;color:var(--muted)}
-.tech div b{display:block;color:var(--acc);font-size:11px;letter-spacing:.8px;text-transform:uppercase;margin-bottom:3px}
 </style>
 </head>
 <body>
@@ -56,27 +52,17 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 
   <div class="pane">
     <h2>Live stream</h2>
-    <p>My terminal reader speaks text through a local bridge that exposes an audio-clock word stream over SSE. Point this page at a bridge running on your machine and it will follow it live: the word on screen is the word being spoken.</p>
+    <p>Run the bridge locally, then connect:</p>
+    <pre>git clone https://github.com/tompozompo/rsvp-cli &amp;&amp; cd rsvp-cli
+pip install numpy sounddevice
+sudo apt install libespeak-ng1 espeak-ng-data   # macOS: brew install espeak-ng
+python3 -m rsvp --serve</pre>
     <div class="row">
       <label>Bridge <input id="bridge" type="text" value="http://127.0.0.1:8766" size="26"></label>
       <button id="connect">Connect</button>
       <span class="small"><span id="connDot" class="dot"></span><span id="conn">not connected</span></span>
     </div>
-    <pre>curl -O https://tompamon.com/rsvp-cli.tar.gz &amp;&amp; tar xzf rsvp-cli.tar.gz &amp;&amp; cd rsvp-cli
-pip install numpy sounddevice          # plus libespeak-ng (see OS below)
-python3 -m rsvp --serve                 # bridge on 127.0.0.1:8766
-curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say</pre>
-    <p class="small">Source: <a href="rsvp-cli.tar.gz" download>rsvp-cli.tar.gz</a> (python, ~65 KB). Ubuntu/Debian: <code>sudo apt install libespeak-ng1 espeak-ng-data</code> · macOS: <code>brew install espeak-ng</code>. If the bridge runs on another machine, forward the port: <code>ssh -L 8766:localhost:8766 user@host</code> and connect to <code>http://127.0.0.1:8766</code>.</p>
-  </div>
-
-  <div class="pane">
-    <h2>What makes the sync real</h2>
-    <div class="tech">
-      <div><b>One clock</b>Word timestamps come out of the speech synthesizer (espeak-ng) in the same pass as the PCM, as millisecond offsets into that buffer.</div>
-      <div><b>Audio is the master</b>The display is indexed by the DAC playhead, not by a timer: <code>playhead_ms = (now − dacTime) × rate</code>, clamped to the buffer.</div>
-      <div><b>No boundary guessing</b>Browser TTS word-boundary events are unreliable across engines; the CLI never depends on them.</div>
-      <div><b>Streamable</b>Any client can <code>POST /say</code>; a queue worker speaks it and fans the timeline out to every connected page over SSE.</div>
-    </div>
+    <p class="small">Then feed it text: <code>curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say</code>. Remote bridge: <code>ssh -L 8766:localhost:8766 host</code>.</p>
   </div>
 </main>
 
@@ -88,13 +74,12 @@ const PIVOT = 0.32;
 let tokens = [], times = [], duration = 0, clock = null, raf = 0;
 
 function split(word) {
-  const i = word.length > 2 ? Math.max(1, Math.min(word.length - 1, Math.round(word.length * PIVOT))) : 0;
-  return [word.slice(0, i), word.slice(i)];
+  return word.length > 2
+    ? Math.max(1, Math.min(word.length - 1, Math.round(word.length * PIVOT)))
+    : 0;
 }
 function renderWord(text) {
-  const [pre] = split(text);
-  // pad so the pivot letter lands on the centre line
-  $('word').textContent = ' '.repeat(Math.max(0, 22 - pre.length)) + text;
+  $('word').textContent = ' '.repeat(Math.max(0, 22 - split(text))) + text;
 }
 function frame() {
   if (!clock) return;
@@ -115,14 +100,10 @@ function stop() {
   $('progress').style.width = '0';
 }
 
-// --- demo: bundled clip, audio element's currentTime is the clock ---
 const demoAudio = new Audio('rsvp-demo.mp3');
 let demo = null;
 async function playDemo() {
-  if (!demo) {
-    const r = await fetch('demo.json');
-    demo = await r.json();
-  }
+  if (!demo) demo = await (await fetch('demo.json')).json();
   stop();
   demoAudio.currentTime = 0;
   await demoAudio.play();
@@ -135,7 +116,6 @@ $('stop').onclick = () => { demoAudio.pause(); stop(); status('stopped'); };
 demoAudio.onended = () => { stop(); status('demo done'); };
 demoAudio.onpause = () => { if (clock) { stop(); status('paused'); } };
 
-// --- live: SSE from a local bridge; started_at is epoch-ms of first sample at the DAC ---
 let es = null;
 function connect() {
   es?.close();
@@ -150,9 +130,8 @@ function connect() {
     if (!u.started_at) return;
     stop();
     status('live — audio clock');
-    const tok = u.tokens.map(x => x[0]);
-    const tms = u.tokens.map(x => x[1]);
-    start(tok, tms, u.duration_ms, () => Date.now() - u.started_at);
+    start(u.tokens.map(x => x[0]), u.tokens.map(x => x[1]), u.duration_ms,
+          () => Date.now() - u.started_at);
     setTimeout(() => { if (clock) { stop(); status('live — idle'); } }, u.duration_ms + 400);
   });
 }
