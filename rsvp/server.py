@@ -1,5 +1,6 @@
 import json
 import queue
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -156,8 +157,8 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
-            pass
+        def log_message(self, fmt, *args):
+            print(f"{self.command} {self.path} -> {fmt % args}", file=sys.stderr, flush=True)
 
     return Handler
 
