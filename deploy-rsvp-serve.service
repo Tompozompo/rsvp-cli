@@ -1,0 +1,13 @@
+[Unit]
+Description=RSVP reader bridge (SSE + MCP on 127.0.0.1:8766)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/tom/Documents/lumos-dir/rsvp-cli
+ExecStart=/usr/bin/python3 -m rsvp --serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

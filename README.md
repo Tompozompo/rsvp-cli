@@ -14,8 +14,10 @@ python3 -m rsvp --serve              # POST text to http://127.0.0.1:8766/say
 curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say
 ```
 
-`--serve` is the Lumo hook: any agent that can run curl can pipe a reply into
-the reader.
+`--serve` also speaks MCP: `POST /mcp` (JSON-RPC 2.0) exposes a `speak` tool,
+so an MCP client (Lumo desktop: add an HTTP server at
+`http://127.0.0.1:8766/mcp`) gets a first-class way to read text aloud here.
+`POST /say` remains the zero-ceremony path.
 
 ## How the sync works
 
@@ -39,8 +41,9 @@ the reader.
 | `rsvp/speech.py` | `Speech.prepare(text, wpm) -> Utterance` |
 | `rsvp/player.py` | `Player.play(pcm, sample_rate, on_frame, stop_event)` |
 | `rsvp/view.py` | `TerminalView` — pivot word, progress bar |
-| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`) |
-| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /` and `POST /say` |
+| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`); emits utterance events |
+| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /now` / `/events` (SSE), `POST /say`, `POST /mcp` |
+| `rsvp/mcp.py` | `McpHandler`, `handle_jsonrpc` — `initialize`, `tools/list`, `tools/call` (`speak`) |
 | `rsvp/__main__.py` | CLI entry |
 | `tests/` | pytest: text, align, speech, view, server |
 

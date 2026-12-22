@@ -3,6 +3,7 @@ import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .mcp import McpHandler, handle_jsonrpc
 from .speaker import Speaker
 
 
@@ -48,6 +49,7 @@ def _cors_origins(origin: str | None, allowed: set[str]) -> str | None:
 def make_handler(speaker: Speaker, hub: EventHub | None = None,
                  allowed_origins: set[str] | None = None):
     hub = hub or EventHub()
+    mcp = McpHandler(speaker)
     allowed_origins = allowed_origins or {"https://tompamon.com", "http://localhost:8765",
                                           "http://127.0.0.1:8765"}
 
@@ -76,6 +78,8 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                 self._events()
             elif path in ("/", "/state"):
                 self._json({"ok": True, "pending": speaker.pending(), "wpm": speaker.wpm})
+            elif path == "/mcp":
+                self.send_error(405, "use POST for /mcp")
             else:
                 self.send_error(404)
 
@@ -106,16 +110,42 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                 hub.unsubscribe(q)
 
         def do_POST(self):
-            if self.path.split("?")[0] != "/say":
+            path = self.path.split("?")[0]
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            if path == "/mcp":
+                self._mcp(body)
+                return
+            if path != "/say":
                 self.send_error(404)
                 return
-            length = int(self.headers.get("Content-Length") or 0)
-            text = self.rfile.read(length).decode("utf-8", "replace")
+            text = body.decode("utf-8", "replace")
             if not text.strip():
                 self.send_error(400, "empty text")
                 return
             speaker.say(text)
             self._json({"ok": True, "pending": speaker.pending()})
+
+        def _mcp(self, body: bytes):
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self.send_error(400, "invalid json")
+                return
+            responses = handle_jsonrpc(mcp, payload)
+            if responses is None:
+                self.send_response(202)
+                self._cors()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            data = json.dumps(responses[0] if len(responses) == 1 else responses).encode()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def _json(self, payload: dict):
             body = json.dumps(payload).encode()
