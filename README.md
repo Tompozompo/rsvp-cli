@@ -1,0 +1,56 @@
+# rsvp — terminal RSVP reader with synced speech
+
+Shows one word at a time (pivot-aligned) while an audio voice reads the same
+sentence. The **audio clock is the master clock**: word timestamps come out of
+the speech synthesizer together with the PCM, so the word on screen is the word
+being spoken — no timer interpolation, no boundary-event guessing.
+
+## Run
+
+```
+python3 -m rsvp "Some text to read." -w 300
+cat article.txt | python3 -m rsvp -w 350
+python3 -m rsvp --serve              # POST text to http://127.0.0.1:8766/say
+curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say
+```
+
+`--serve` is the Lumo hook: any agent that can run curl can pipe a reply into
+the reader.
+
+## How the sync works
+
+- `rsvp/espeak.py` — ctypes wrapper over `libespeak-ng` in retrieval mode:
+  returns int16 PCM **and** a `(text_position, audio_ms)` pair per spoken word.
+- `rsvp/align.py` — maps those positions onto display tokens (byte offsets,
+  off-by-one handled), interpolating marks the synthesizer skips (dashes, `...`).
+- `rsvp/player.py` — streams PCM via `sounddevice` and reports the playhead
+  derived from the device DAC clock (`stream.latency` + wall time), clamped to
+  the buffer.
+- `rsvp/view.py` — binary-searches the playhead into the token list and redraws
+  only when the token changes.
+
+## Files
+
+| File | Role |
+|---|---|
+| `rsvp/espeak.py` | `Espeak.synthesize(text, wpm) -> Synthesis(pcm, sample_rate, words)` |
+| `rsvp/text.py` | `Token`, `tokenize(text)` with sentence/clause flags |
+| `rsvp/align.py` | `align(tokens, word_events) -> list[float]` ms per token |
+| `rsvp/speech.py` | `Speech.prepare(text, wpm) -> Utterance` |
+| `rsvp/player.py` | `Player.play(pcm, sample_rate, on_frame, stop_event)` |
+| `rsvp/view.py` | `TerminalView` — pivot word, progress bar |
+| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`) |
+| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /` and `POST /say` |
+| `rsvp/__main__.py` | CLI entry |
+| `tests/` | pytest: text, align, speech, view, server |
+
+`live-rsvp.html.bak` is the old deployed browser page (audio via
+speechSynthesis + onboundary), kept for reference.
+
+## Notes
+
+- Voice is espeak-ng (`en-us`), the only TTS engine installed; swap `Espeak`
+  for a Mac `say`/AVSpeechSynthesizer backend later — the interface only needs
+  PCM plus per-word ms offsets.
+- The word timestamps assume espeak-ng reports `text_position` one byte past
+  the word start (measured on 1.52); `align` tolerates both `start-1..end`.
