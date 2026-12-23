@@ -1,9 +1,16 @@
 from dataclasses import dataclass
+import re
 
 STOP_BUTTON = "Stop generating"
 EDIT_BUTTON = "Edit"
 COMPOSER_PREFIX = "Ask anything"
 _OBJECT_REPLACEMENT = "\ufffc"
+_TOOL_ROW = re.compile(r"^Run \S.*\bwith\b")
+
+
+def _is_tool_row(text: str) -> bool:
+    """A collapsed tool-call line, e.g. 'Run Shell Command with Shell'."""
+    return len(text) < 120 and bool(_TOOL_ROW.match(text))
 
 
 @dataclass(frozen=True)
@@ -106,7 +113,9 @@ class AtspiSource:
         role = self._role(node)
         if role == self._A.Role.PARAGRAPH:
             text = self._text(node)
-            return [Entry("paragraph", text)] if text else []
+            if not text or _is_tool_row(text):
+                return []
+            return [Entry("paragraph", text)]
         if role == self._A.Role.HEADING:
             return []
         if role == self._A.Role.LIST:
