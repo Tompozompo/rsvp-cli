@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .mcp import McpHandler, handle_jsonrpc
 from .speaker import Speaker
+from .voice import available_voices, make_voice
 
 
 class EventHub:
@@ -78,7 +79,10 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
             if path == "/events":
                 self._events()
             elif path in ("/", "/state"):
-                self._json({"ok": True, "pending": speaker.pending(), "wpm": speaker.wpm})
+                self._json({"ok": True, "pending": speaker.pending(), "wpm": speaker.wpm,
+                            "voice": speaker.voice})
+            elif path == "/voices":
+                self._json({"ok": True, "voices": available_voices(), "current": speaker.voice})
             elif path == "/mcp":
                 self.send_error(405, "use POST for /mcp")
             else:
@@ -117,6 +121,12 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
             if path == "/mcp":
                 self._mcp(body)
                 return
+            if path == "/config":
+                payload = self._json_body(body)
+                if payload is None:
+                    return
+                self._configure(payload)
+                return
             if path != "/say":
                 self.send_error(404)
                 return
@@ -126,6 +136,32 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                 return
             speaker.say(text)
             self._json({"ok": True, "pending": speaker.pending()})
+
+        def _configure(self, payload: dict):
+            wpm = payload.get("wpm")
+            if wpm is not None:
+                if not isinstance(wpm, int) or not 60 <= wpm <= 1200:
+                    self.send_error(400, "wpm must be an int in 60..1200")
+                    return
+                speaker.wpm = wpm
+            voice_id = payload.get("voice")
+            if voice_id is not None:
+                if not isinstance(voice_id, str) or voice_id not in {v["id"] for v in available_voices()}:
+                    self.send_error(400, "unknown voice")
+                    return
+                speaker.set_voice(voice_id)
+            self._json({"ok": True, "wpm": speaker.wpm, "voice": speaker.voice})
+
+        def _json_body(self, body: bytes):
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self.send_error(400, "invalid json")
+                return None
+            if not isinstance(payload, dict):
+                self.send_error(400, "json object expected")
+                return None
+            return payload
 
         def _mcp(self, body: bytes):
             try:

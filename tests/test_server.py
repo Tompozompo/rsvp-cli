@@ -13,9 +13,13 @@ class FakeSpeaker:
     def __init__(self):
         self.said = []
         self.wpm = 300
+        self.voice = "espeak:gmw/en-US"
 
-    def say(self, text):
+    def say(self, text, wpm=None, voice=None):
         self.said.append(text)
+
+    def set_voice(self, voice_id):
+        self.voice = voice_id
 
     def pending(self):
         return len(self.said)
@@ -80,3 +84,43 @@ def test_event_hub_fanout():
     hub.publish({"id": "x"})
     assert a.get_nowait() == {"id": "x"}
     assert b.get_nowait() == {"id": "x"}
+
+
+def test_get_voices_lists_current(server):
+    base, speaker, _ = server
+    with urllib.request.urlopen(base + "/voices") as resp:
+        payload = json.loads(resp.read())
+    assert payload["current"] == "espeak:gmw/en-US"
+    assert payload["voices"]
+
+
+def test_post_config_sets_wpm_and_voice(server):
+    base, speaker, _ = server
+    voice_id = json.loads(urllib.request.urlopen(base + "/voices").read())["voices"][0]["id"]
+    result = _post(base + "/config", json.dumps({"wpm": 420, "voice": voice_id}))
+    assert result == {"ok": True, "wpm": 420, "voice": voice_id}
+    assert speaker.wpm == 420
+    with urllib.request.urlopen(base + "/state") as resp:
+        state = json.loads(resp.read())
+    assert state["wpm"] == 420 and state["voice"] == voice_id
+
+
+def test_post_config_rejects_bad_wpm(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/config", json.dumps({"wpm": 5}))
+    assert err.value.code == 400
+
+
+def test_post_config_rejects_unknown_voice(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/config", json.dumps({"voice": "nope:x"}))
+    assert err.value.code == 400
+
+
+def test_post_config_rejects_non_json(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/config", "not json")
+    assert err.value.code == 400

@@ -1,0 +1,145 @@
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .espeak import Espeak
+from .text import Token
+
+VOICES_DIR = Path.home() / ".local" / "share" / "rsvp" / "voices"
+_PIPER_LENGTH_EXPONENT = 1.586
+_CALIBRATION_TEXT = "The quick brown fox jumps over the lazy dog while the reader waits."
+
+
+@dataclass
+class Clip:
+    pcm: np.ndarray
+    sample_rate: int
+    times_ms: list[float]
+
+
+class Voice:
+    """A text-to-speech backend that returns PCM plus a start time per token."""
+
+    id: str
+    label: str
+    sample_rate: int
+
+    def synthesize(self, text: str, wpm: int, tokens: list[Token]) -> Clip:
+        raise NotImplementedError
+
+
+class EspeakVoice(Voice):
+    engine = "espeak"
+
+    def __init__(self, identifier: str = "gmw/en-US", label: str | None = None):
+        self._espeak = Espeak(identifier)
+        self.id = f"espeak:{identifier}"
+        self.label = label or identifier
+        self.sample_rate = self._espeak.sample_rate
+
+    def synthesize(self, text: str, wpm: int, tokens: list[Token]) -> Clip:
+        from .align import align
+
+        synth = self._espeak.synthesize(text, wpm)
+        return Clip(synth.pcm, synth.sample_rate, align(tokens, synth.words))
+
+
+class PiperVoice(Voice):
+    engine = "piper"
+
+    def __init__(self, model_path: Path):
+        from piper import PiperVoice as _PiperVoice
+
+        self._model = _PiperVoice.load(model_path, include_alignments=True)
+        self._name = model_path.stem
+        self.id = f"piper:{self._name}"
+        self.label = self._name.replace("_", " ").replace("-", " · ")
+        self.sample_rate = self._model.config.sample_rate
+        self._natural_wpm = self._calibrate()
+
+    def _calibrate(self) -> float:
+        from piper import SynthesisConfig
+
+        chunks = list(self._model.synthesize(_CALIBRATION_TEXT, syn_config=SynthesisConfig(length_scale=1.0)))
+        seconds = sum(len(c.audio_int16_array) for c in chunks) / self.sample_rate
+        return len(_CALIBRATION_TEXT.split()) / seconds * 60.0
+
+    def _length_scale(self, wpm: int) -> float:
+        return (self._natural_wpm / max(60, wpm)) ** _PIPER_LENGTH_EXPONENT
+
+    def synthesize(self, text: str, wpm: int, tokens: list[Token]) -> Clip:
+        from piper import SynthesisConfig
+
+        config = SynthesisConfig(length_scale=self._length_scale(wpm))
+        chunks = list(self._model.synthesize(text, syn_config=config, include_alignments=True))
+        parts = [c.audio_int16_array for c in chunks]
+        pcm = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
+        word_times = self._word_times(chunks)
+        return Clip(pcm, self.sample_rate, _fit(word_times, len(tokens)))
+
+    def _word_times(self, chunks) -> list[float]:
+        times: list[float] = []
+        offset = 0
+        for chunk in chunks:
+            alignments = chunk.phoneme_alignments
+            if not alignments:
+                offset += len(chunk.audio_int16_array)
+                continue
+            cursor = 0
+            at_word_start = True
+            for entry in alignments:
+                phoneme = entry.phoneme
+                if phoneme in ("^", "$"):
+                    cursor += entry.num_samples
+                    continue
+                if phoneme == " ":
+                    at_word_start = True
+                elif at_word_start:
+                    times.append((offset + cursor) / self.sample_rate * 1000.0)
+                    at_word_start = False
+                cursor += entry.num_samples
+            offset += len(chunk.audio_int16_array)
+        return times
+
+
+def _fit(word_times: list[float], count: int) -> list[float]:
+    """Stretch or shrink an anchor list onto `count` tokens, keeping it monotonic."""
+    if count == 0:
+        return []
+    if not word_times:
+        return [0.0] * count
+    if len(word_times) == count:
+        return list(word_times)
+    last = len(word_times) - 1
+    return [word_times[round(i * last / max(1, count - 1))] for i in range(count)]
+
+
+def _piper_label(stem: str) -> str:
+    """'en_US-lessac-high' -> 'en_US · lessac · high'"""
+    parts = stem.split("-")
+    return " · ".join(parts)
+
+
+def available_voices(piper_dir: Path = VOICES_DIR) -> list[dict]:
+    voices = []
+    if piper_dir.is_dir():
+        for model in sorted(piper_dir.glob("*.onnx")):
+            voices.append({"id": f"piper:{model.stem}", "label": _piper_label(model.stem),
+                           "engine": "piper"})
+    try:
+        for identifier, label in Espeak.list_voices("gmw/en"):
+            voices.append({"id": f"espeak:{identifier}", "label": f"espeak · {label}",
+                           "engine": "espeak"})
+    except OSError:
+        pass
+    return voices
+
+
+def make_voice(voice_id: str, piper_dir: Path = VOICES_DIR) -> Voice:
+    engine, _, name = voice_id.partition(":")
+    if engine == "piper":
+        return PiperVoice(piper_dir / f"{name}.onnx")
+    if engine == "espeak":
+        return EspeakVoice(name)
+    raise ValueError(f"unknown voice: {voice_id}")

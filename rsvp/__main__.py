@@ -8,6 +8,7 @@ from .server import EventHub, serve
 from .speaker import Speaker
 from .speech import Speech
 from .view import TerminalView
+from .voice import available_voices, make_voice
 
 
 def parse_args(argv=None):
@@ -20,15 +21,23 @@ def parse_args(argv=None):
     p.add_argument("--port", type=int, default=8766, help="port for --serve (default 8766)")
     p.add_argument("--watch-lumo", action="store_true",
                    help="with --serve: speak each finished Lumo desktop reply")
+    p.add_argument("--voice", default=None, help="voice id (see --list-voices)")
+    p.add_argument("--list-voices", action="store_true", help="list available voices and exit")
     return p.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
 
+    if args.list_voices:
+        for v in available_voices():
+            print(f"{v['id']}\t{v['label']}")
+        return 0
+
     if args.serve:
         hub = EventHub()
-        speaker = Speaker(wpm=args.wpm, on_event=hub.publish)
+        speech = Speech(voice=make_voice(args.voice)) if args.voice else Speech()
+        speaker = Speaker(speech=speech, wpm=args.wpm, on_event=hub.publish)
         threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
                          daemon=True).start()
         if args.watch_lumo:
@@ -47,7 +56,8 @@ def main(argv=None):
         print("no text", file=sys.stderr)
         return 2
 
-    utt = Speech().prepare(text, wpm=args.wpm)
+    utt = Speech(voice=make_voice(args.voice)).prepare(text, wpm=args.wpm) if args.voice \
+        else Speech().prepare(text, wpm=args.wpm)
     view = TerminalView()
     view.begin(utt)
 

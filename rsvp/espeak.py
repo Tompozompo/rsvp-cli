@@ -29,6 +29,19 @@ _CALLBACK = ctypes.CFUNCTYPE(
 )
 
 
+class _Voice(ctypes.Structure):
+    _fields_ = [
+        ("name", ctypes.c_char_p),
+        ("languages", ctypes.c_char_p),
+        ("identifier", ctypes.c_char_p),
+        ("gender", ctypes.c_uint8),
+        ("age", ctypes.c_uint8),
+        ("variant", ctypes.c_char_p),
+        ("name2", ctypes.c_char_p),
+        ("score", ctypes.c_int),
+    ]
+
+
 @dataclass
 class Synthesis:
     pcm: np.ndarray          # int16 mono
@@ -48,12 +61,14 @@ def _load_library():
 class Espeak:
     """libespeak-ng wrapper: text in, PCM + word timestamps out."""
 
-    def __init__(self):
+    def __init__(self, voice: str = "en-us"):
         lib = _load_library()
         lib.espeak_Initialize.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         lib.espeak_Initialize.restype = ctypes.c_int
         lib.espeak_SetParameter.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
         lib.espeak_SetVoiceByName.argtypes = [ctypes.c_char_p]
+        lib.espeak_ListVoices.argtypes = [ctypes.c_void_p]
+        lib.espeak_ListVoices.restype = ctypes.POINTER(ctypes.POINTER(_Voice))
         lib.espeak_Synth.argtypes = [
             ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_int,
             ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p,
@@ -69,9 +84,32 @@ class Espeak:
         if sample_rate <= 0:
             raise RuntimeError("espeak-ng failed to initialize")
         self.sample_rate = sample_rate
-        lib.espeak_SetVoiceByName(b"en-us")
         self._cb = _CALLBACK(self._on_audio)
         lib.espeak_SetSynthCallback(self._cb)
+        self.set_voice(voice)
+
+    def set_voice(self, voice: str) -> None:
+        self._voice = voice
+        self._lib.espeak_SetVoiceByName(voice.encode())
+
+    @staticmethod
+    def list_voices(prefix: str = "gmw/en") -> list[tuple[str, str]]:
+        """(identifier, display name) pairs for espeak voices whose identifier starts with prefix."""
+        lib = _load_library()
+        lib.espeak_Initialize.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        lib.espeak_Initialize(1, 0, None, 0)
+        lib.espeak_ListVoices.argtypes = [ctypes.c_void_p]
+        lib.espeak_ListVoices.restype = ctypes.POINTER(ctypes.POINTER(_Voice))
+        voices = lib.espeak_ListVoices(None)
+        out = []
+        i = 0
+        while voices[i]:
+            v = voices[i].contents
+            ident = v.identifier.decode() if v.identifier else ""
+            if ident.startswith(prefix):
+                out.append((ident, v.name.decode() if v.name else ident))
+            i += 1
+        return out
 
     def _on_audio(self, wav, n_frames, events):
         if n_frames > 0:
