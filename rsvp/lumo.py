@@ -132,9 +132,8 @@ class AtspiSource:
             grandchildren = list(self._children(child))
             if not grandchildren:
                 text = self._text(child)
-                if text:
-                    kind = "user" if self._is_followed_by_edit(children, i) else "paragraph"
-                    entries.append(Entry(kind, text))
+                if text and self._is_followed_by_edit(children, i):
+                    entries.append(Entry("user", text))
                 continue
             entries.extend(self._collect_all(grandchildren))
         return entries
