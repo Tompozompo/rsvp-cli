@@ -24,8 +24,9 @@ def latest_reply(entries: list[Entry]) -> str | None:
 class AtspiSource:
     """Reads the Lumo desktop chat transcript through the AT-SPI accessibility tree.
 
-    Nodes disappear while they are being walked (the UI re-renders constantly),
-    so every tree access is guarded and a half-read tree is treated as no data.
+    WebKit rebuilds the tree constantly: message nodes move between a flat list
+    and one wrapper element, and nodes disappear mid-walk. Every access is
+    guarded; an incomplete read yields no entries rather than an exception.
     """
 
     def __init__(self, app_name: str = "lumo-desktop"):
@@ -47,20 +48,10 @@ class AtspiSource:
                 return []
             container = self._A.Accessible.get_parent(composer)
             entries: list[Entry] = []
-            index = 0
-            while True:
-                try:
-                    child = container.get_child_at_index(index)
-                except Exception:
-                    break
-                if child is None:
-                    break
+            for child in self._children(container):
                 if self._role(child) == self._A.Role.LANDMARK:
                     break
-                entries.extend(self._entries(child))
-                index += 1
-            if self._has_stop_button(composer):
-                entries.append(Entry("stop", ""))
+                entries.extend(self._collect(child))
             return entries
         except Exception:
             return []
@@ -106,22 +97,13 @@ class AtspiSource:
                 return found
         return None
 
-    def _has_stop_button(self, node) -> bool:
-        if self._role(node) == self._A.Role.BUTTON and self._name(node) == STOP_BUTTON:
-            return True
-        return any(self._has_stop_button(child) for child in self._children(node))
-
-    def _entries(self, node) -> list[Entry]:
+    def _collect(self, node) -> list[Entry]:
         role = self._role(node)
-        if role == self._A.Role.SECTION:
-            text = self._text(node)
-            return [Entry("user", text)] if text else []
         if role == self._A.Role.PARAGRAPH:
             text = self._text(node)
             return [Entry("paragraph", text)] if text else []
         if role == self._A.Role.HEADING:
-            name = self._name(node).strip()
-            return [Entry("heading", name)] if name else []
+            return []
         if role == self._A.Role.LIST:
             items = []
             for item in self._children(node):
@@ -129,7 +111,14 @@ class AtspiSource:
                 if name:
                     items.append(Entry("list_item", name))
             return items
-        return []
+        children = list(self._children(node))
+        if not children:
+            text = self._text(node)
+            return [Entry("user", text)] if text else []
+        entries: list[Entry] = []
+        for child in children:
+            entries.extend(self._collect(child))
+        return entries
 
     def _text(self, node) -> str:
         try:

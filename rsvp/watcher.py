@@ -4,8 +4,9 @@ from .lumo import AtspiSource, latest_reply
 class LumoWatcher:
     """Polls the Lumo chat transcript and hands each finished reply to `on_reply` once.
 
-    A reply counts as finished once it has stayed unchanged for `settle` seconds.
-    An unreadable poll (empty transcript) is ignored rather than treated as "no reply".
+    WebKit's tree flickers: a poll can return the reply, a prefix of it, or nothing.
+    The watcher tracks the longest form of the current reply and speaks it once that
+    form has stayed unchanged for `settle` seconds.
     """
 
     def __init__(self, on_reply, source=None, interval: float = 0.5, settle: float = 2.0):
@@ -23,21 +24,22 @@ class LumoWatcher:
 
         now = time.monotonic() if now is None else now
         entries = self._source.entries()
-        if not entries:
+        reply = latest_reply(entries) if entries else None
+        if not reply or reply == self._spoken:
             return None
-        reply = latest_reply(entries)
-        if reply == self._spoken:
+        self._offer(reply, now)
+        if now - self._candidate_since < self._settle:
             return None
-        if reply != self._candidate:
-            self._candidate = reply
-            self._candidate_since = now
-            return None
-        if reply is None or now - self._candidate_since < self._settle:
-            return None
-        self._spoken = reply
+        self._spoken = self._candidate
         self._candidate = None
-        self._on_reply(reply)
-        return reply
+        self._on_reply(self._spoken)
+        return self._spoken
+
+    def _offer(self, reply: str, now: float) -> None:
+        if self._candidate is not None and self._candidate.startswith(reply):
+            return
+        self._candidate = reply
+        self._candidate_since = now
 
     def stop(self) -> None:
         self._stop = True
