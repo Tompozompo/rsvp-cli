@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 STOP_BUTTON = "Stop generating"
+EDIT_BUTTON = "Edit"
 COMPOSER_PREFIX = "Ask anything"
 _OBJECT_REPLACEMENT = "\ufffc"
 
@@ -27,6 +28,10 @@ class AtspiSource:
     WebKit rebuilds the tree constantly: message nodes move between a flat list
     and one wrapper element, and nodes disappear mid-walk. Every access is
     guarded; an incomplete read yields no entries rather than an exception.
+
+    A user message is a bare text node followed by its "Edit" button; assistant
+    text carries paragraph/list roles. Code blocks inside replies are bare text
+    nodes too, so the following sibling is what tells the two apart.
     """
 
     def __init__(self, app_name: str = "lumo-desktop"):
@@ -114,11 +119,31 @@ class AtspiSource:
         children = list(self._children(node))
         if not children:
             text = self._text(node)
-            return [Entry("user", text)] if text else []
+            return [Entry("paragraph", text)] if text else []
+        return self._collect_all(children)
+
+    def _collect_all(self, children) -> list[Entry]:
         entries: list[Entry] = []
-        for child in children:
-            entries.extend(self._collect(child))
+        for i, child in enumerate(children):
+            role = self._role(child)
+            if role in (self._A.Role.PARAGRAPH, self._A.Role.HEADING, self._A.Role.LIST):
+                entries.extend(self._collect(child))
+                continue
+            grandchildren = list(self._children(child))
+            if not grandchildren:
+                text = self._text(child)
+                if text:
+                    kind = "user" if self._is_followed_by_edit(children, i) else "paragraph"
+                    entries.append(Entry(kind, text))
+                continue
+            entries.extend(self._collect_all(grandchildren))
         return entries
+
+    def _is_followed_by_edit(self, siblings, index: int) -> bool:
+        for sibling in siblings[index + 1:index + 3]:
+            if self._role(sibling) == self._A.Role.BUTTON and self._name(sibling) == EDIT_BUTTON:
+                return True
+        return False
 
     def _text(self, node) -> str:
         try:

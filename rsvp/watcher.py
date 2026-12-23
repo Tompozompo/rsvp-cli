@@ -1,3 +1,5 @@
+import sys
+
 from .lumo import AtspiSource, latest_reply
 
 
@@ -32,6 +34,7 @@ class LumoWatcher:
             return None
         self._spoken = self._candidate
         self._candidate = None
+        print(f"watch: speaking {len(self._spoken)} chars", file=sys.stderr, flush=True)
         self._on_reply(self._spoken)
         return self._spoken
 
