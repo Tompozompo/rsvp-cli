@@ -37,20 +37,44 @@ class FakeSource:
         return self._batches[0]
 
 
-def test_watcher_says_each_reply_once():
+def test_watcher_speaks_a_reply_once_it_settles():
     said = []
-    first = entries(("user", "q"), ("paragraph", "one"))
-    second = entries(("user", "q"), ("paragraph", "two"))
-    source = FakeSource(first, first, second)
-    w = LumoWatcher(said.append, source=source)
-    w.poll_once()
-    w.poll_once()
-    w.poll_once()
-    assert said == ["one", "two"]
+    final = entries(("user", "q"), ("paragraph", "one"))
+    w = LumoWatcher(said.append, source=FakeSource(final), settle=2.0)
+    assert w.poll_once(now=0.0) is None
+    assert w.poll_once(now=1.0) is None
+    assert w.poll_once(now=2.5) == "one"
+    assert w.poll_once(now=4.0) is None
+    assert said == ["one"]
 
 
 def test_watcher_skips_partial_replies():
     said = []
-    source = FakeSource(entries(("user", "q"), ("paragraph", "x"), ("stop", "")))
-    LumoWatcher(said.append, source=source).poll_once()
+    partial = entries(("user", "q"), ("paragraph", "x"), ("stop", ""))
+    w = LumoWatcher(said.append, source=FakeSource(partial), settle=1.0)
+    assert w.poll_once(now=0.0) is None
+    assert w.poll_once(now=5.0) is None
     assert said == []
+
+
+def test_watcher_ignores_an_unreadable_poll():
+    said = []
+    source = FakeSource([], [], entries(("user", "q"), ("paragraph", "one")))
+    w = LumoWatcher(said.append, source=source, settle=1.0)
+    assert w.poll_once(now=0.0) is None
+    assert w.poll_once(now=1.0) is None
+    assert w.poll_once(now=2.0) is None
+    assert w.poll_once(now=4.0) == "one"
+    assert said == ["one"]
+
+
+def test_watcher_speaks_a_new_reply_after_the_first():
+    said = []
+    one = entries(("user", "q"), ("paragraph", "one"))
+    two = entries(("user", "q"), ("paragraph", "one"), ("user", "q2"), ("paragraph", "two"))
+    w = LumoWatcher(said.append, source=FakeSource(one, one, two, two), settle=1.0)
+    w.poll_once(now=0.0)
+    w.poll_once(now=2.0)
+    w.poll_once(now=3.0)
+    w.poll_once(now=5.0)
+    assert said == ["one", "two"]
