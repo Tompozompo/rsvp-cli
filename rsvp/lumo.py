@@ -12,9 +12,7 @@ class Entry:
 
 
 def latest_reply(entries: list[Entry]) -> str | None:
-    """The last assistant reply in transcript order, or None while it is still generating."""
-    if any(e.role == "stop" for e in entries):
-        return None
+    """The last assistant reply in transcript order, or None if there is none."""
     start = 0
     for i, e in enumerate(entries):
         if e.role == "user":

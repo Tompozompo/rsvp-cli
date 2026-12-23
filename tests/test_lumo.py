@@ -17,9 +17,9 @@ def test_latest_reply_is_the_text_after_the_last_user_message():
     assert latest_reply(e) == "part one\nitem\npart two"
 
 
-def test_latest_reply_is_none_while_generating():
+def test_latest_reply_ignores_the_stop_marker():
     e = entries(("user", "q"), ("paragraph", "partial"), ("stop", ""))
-    assert latest_reply(e) is None
+    assert latest_reply(e) == "partial"
 
 
 def test_latest_reply_is_none_without_an_answer():
@@ -48,13 +48,15 @@ def test_watcher_speaks_a_reply_once_it_settles():
     assert said == ["one"]
 
 
-def test_watcher_skips_partial_replies():
+def test_watcher_skips_a_reply_that_changes_then_settles():
     said = []
-    partial = entries(("user", "q"), ("paragraph", "x"), ("stop", ""))
-    w = LumoWatcher(said.append, source=FakeSource(partial), settle=1.0)
+    partial = entries(("user", "q"), ("paragraph", "x"))
+    final = entries(("user", "q"), ("paragraph", "xy"))
+    w = LumoWatcher(said.append, source=FakeSource(partial, final), settle=1.0)
     assert w.poll_once(now=0.0) is None
-    assert w.poll_once(now=5.0) is None
-    assert said == []
+    assert w.poll_once(now=0.5) is None
+    assert w.poll_once(now=2.0) == "xy"
+    assert said == ["xy"]
 
 
 def test_watcher_ignores_an_unreadable_poll():
