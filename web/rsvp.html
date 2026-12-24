@@ -21,6 +21,7 @@ main{flex:1;width:100%;max-width:820px;padding:22px 20px 60px;display:flex;flex-
 #tick{position:absolute;top:0;bottom:0;width:2px;background:var(--hot);left:0}
 #time{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 #controls{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+button.icon{padding:4px 6px;line-height:0;display:inline-flex;align-items:center;justify-content:center}
 button{background:var(--acc);color:#fff;border:1px solid var(--acc);border-radius:6px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
 button:hover{background:var(--hot);border-color:var(--hot)}
 button.ghost{background:#fff;color:var(--ink);border-color:var(--rule)}
@@ -53,9 +54,11 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
     <div id="time"><span id="elapsed">0:00</span><span id="remaining">0:00 left</span></div>
   </div>
   <div id="controls">
-    <button id="demo">Play demo</button>
-    <button id="stop" class="ghost">Stop</button>
-    <span class="small" id="now"></span>
+    <button id="stop" class="ghost icon" title="Stop" aria-label="Stop"><svg viewBox="0 0 12 12" width="12" height="12"><rect width="12" height="12" rx="1.5" fill="currentColor"/></svg></button>
+    <button id="slower" class="ghost">-</button>
+    <input id="wpm" type="range" min="120" max="900" step="10" value="300">
+    <button id="faster" class="ghost">+</button>
+    <span id="wpmVal">300</span>
   </div>
   <div id="status">ready</div>
 
@@ -71,7 +74,6 @@ python3 -m rsvp --serve            # voices: python3 -m rsvp --list-voices</pre>
       <span class="small"><span id="connDot" class="dot"></span><span id="conn">not connected</span></span>
     </div>
     <div id="settings" class="row">
-      <label for="wpm">WPM <input id="wpm" type="range" min="120" max="600" step="10" value="300"><span id="wpmVal">300</span></label>
       <label>Voice <select id="voice"></select></label>
     </div>
     <p class="small">Then feed it text: <code>curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say</code>. Remote bridge: <code>ssh -L 8766:localhost:8766 host</code>.</p>
@@ -87,7 +89,7 @@ const fmt = (ms) => {
 };
 
 const PIVOT = 0.32;
-let tokens = [], times = [], duration = 0, clock = null, raf = 0;
+let tokens = [], times = [], duration = 0, clock = null, raf = 0, idleTimer = 0;
 
 function split(word) {
   return word.length > 2
@@ -115,6 +117,7 @@ function start(tok, t, dur, clockFn) {
   cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
 }
 function stop() {
+  clearTimeout(idleTimer); idleTimer = 0;
   cancelAnimationFrame(raf); clock = null;
   $('word').textContent = '\u00a0';
   $('fill').style.width = '0';
@@ -123,23 +126,9 @@ function stop() {
   $('remaining').textContent = '0:00 left';
 }
 
-const demoAudio = new Audio('rsvp-demo.mp3');
-let demo = null;
-async function playDemo() {
-  if (!demo) demo = await (await fetch('demo.json')).json();
-  stop();
-  demoAudio.currentTime = 0;
-  await demoAudio.play();
-  status('demo — audio clock');
-  start(demo.tokens.map(x => x[0]), demo.tokens.map(x => x[1]), demo.duration_ms,
-        () => demoAudio.currentTime * 1000);
-}
-$('demo').onclick = () => playDemo().catch(e => status('demo error: ' + e.message));
-$('stop').onclick = () => { demoAudio.pause(); stop(); status('stopped'); };
-demoAudio.onended = () => { stop(); status('demo done'); };
-demoAudio.onpause = () => { if (clock) { stop(); status('paused'); } };
+$('stop').onclick = () => { stop(); status('stopped'); };
 
-let base = '';
+let base = '', connected = false;
 async function loadSettings() {
   try {
     const info = await (await fetch(base + '/voices')).json();
@@ -155,18 +144,29 @@ async function loadSettings() {
     $('wpm').value = state.wpm;
     $('wpmVal').textContent = state.wpm;
     $('settings').style.display = 'flex';
+    connected = true;
   } catch (e) {
     status('settings unavailable: ' + e.message);
   }
 }
 async function pushConfig(patch) {
+  if (!connected) return;
   try {
     await fetch(base + '/config', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
   } catch (e) { status('config failed: ' + e.message); }
 }
+function setWpm(value) {
+  const el = $('wpm');
+  const wpm = Math.max(Number(el.min), Math.min(Number(el.max), value));
+  el.value = wpm;
+  $('wpmVal').textContent = wpm;
+  pushConfig({ wpm });
+}
 $('wpm').oninput = () => { $('wpmVal').textContent = $('wpm').value; };
-$('wpm').onchange = () => pushConfig({ wpm: Number($('wpm').value) });
+$('wpm').onchange = () => setWpm(Number($('wpm').value));
+$('slower').onclick = () => setWpm(Number($('wpm').value) - 25);
+$('faster').onclick = () => setWpm(Number($('wpm').value) + 25);
 $('voice').onchange = () => pushConfig({ voice: $('voice').value });
 
 let es = null;
@@ -181,11 +181,13 @@ function connect() {
   es.addEventListener('utterance', (ev) => {
     const u = JSON.parse(ev.data);
     if (!u.started_at) return;
+    const since = Date.now() - u.started_at;
+    if (since > u.duration_ms + 1000) return;   // stale replay on (re)connect
     stop();
     status('live — audio clock');
     start(u.tokens.map(x => x[0]), u.tokens.map(x => x[1]), u.duration_ms,
           () => Date.now() - u.started_at);
-    setTimeout(() => { if (clock) { stop(); status('live — idle'); } }, u.duration_ms + 400);
+    idleTimer = setTimeout(() => { if (clock) { stop(); status('live — idle'); } }, u.duration_ms - since + 400);
   });
 }
 $('connect').onclick = connect;

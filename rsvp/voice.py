@@ -4,11 +4,15 @@ from pathlib import Path
 import numpy as np
 
 from .espeak import Espeak
+from .stretch import TimeStretch
 from .text import Token
 
 VOICES_DIR = Path.home() / ".local" / "share" / "rsvp" / "voices"
 _PIPER_LENGTH_EXPONENT = 1.586
+_PIPER_MIN_LENGTH_SCALE = 0.3
 _CALIBRATION_TEXT = "The quick brown fox jumps over the lazy dog while the reader waits."
+_QUALITY_RANK = {"high": 0, "medium": 1, "low": 2, "x_low": 3}
+_FALLBACK_ESPEAK = ("gmw/en-US", "espeak · fallback")
 
 
 @dataclass
@@ -48,14 +52,15 @@ class EspeakVoice(Voice):
 class PiperVoice(Voice):
     engine = "piper"
 
-    def __init__(self, model_path: Path):
+    def __init__(self, model_path: Path, stretcher: TimeStretch | None = None):
         from piper import PiperVoice as _PiperVoice
 
         self._model = _PiperVoice.load(model_path, include_alignments=True)
         self._name = model_path.stem
         self.id = f"piper:{self._name}"
-        self.label = self._name.replace("_", " ").replace("-", " · ")
+        self.label = _piper_label(self._name)
         self.sample_rate = self._model.config.sample_rate
+        self._stretcher = stretcher or TimeStretch()
         self._natural_wpm = self._calibrate()
 
     def _calibrate(self) -> float:
@@ -71,12 +76,24 @@ class PiperVoice(Voice):
     def synthesize(self, text: str, wpm: int, tokens: list[Token]) -> Clip:
         from piper import SynthesisConfig
 
-        config = SynthesisConfig(length_scale=self._length_scale(wpm))
-        chunks = list(self._model.synthesize(text, syn_config=config, include_alignments=True))
+        scale = max(_PIPER_MIN_LENGTH_SCALE, self._length_scale(wpm))
+        chunks = list(self._model.synthesize(text, syn_config=SynthesisConfig(length_scale=scale),
+                                              include_alignments=True))
         parts = [c.audio_int16_array for c in chunks]
         pcm = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
-        word_times = self._word_times(chunks)
-        return Clip(pcm, self.sample_rate, _fit(word_times, len(tokens)))
+        times = _fit(self._word_times(chunks), len(tokens))
+        pcm, times = self._time_fit(pcm, times, len(tokens), wpm)
+        return Clip(pcm, self.sample_rate, times)
+
+    def _time_fit(self, pcm: np.ndarray, times: list[float], word_count: int, wpm: int):
+        """Piper's length_scale saturates near 0.3; stretch the PCM to hit wpm above that."""
+        target_s = word_count / wpm * 60.0
+        actual_s = len(pcm) / self.sample_rate
+        if actual_s <= 0 or actual_s <= target_s * 1.02:
+            return pcm, times
+        ratio = target_s / actual_s
+        stretched = self._stretcher.stretch(pcm, self.sample_rate, ratio)
+        return stretched, [t * ratio for t in times]
 
     def _word_times(self, chunks) -> list[float]:
         times: list[float] = []
@@ -117,22 +134,22 @@ def _fit(word_times: list[float], count: int) -> list[float]:
 
 def _piper_label(stem: str) -> str:
     """'en_US-lessac-high' -> 'en_US · lessac · high'"""
-    parts = stem.split("-")
-    return " · ".join(parts)
+    return " · ".join(stem.split("-"))
+
+
+def _piper_sort_key(model: Path) -> tuple[int, str]:
+    quality = model.stem.rsplit("-", 1)[-1]
+    return (_QUALITY_RANK.get(quality, len(_QUALITY_RANK)), model.stem)
 
 
 def available_voices(piper_dir: Path = VOICES_DIR) -> list[dict]:
     voices = []
     if piper_dir.is_dir():
-        for model in sorted(piper_dir.glob("*.onnx")):
+        for model in sorted(piper_dir.glob("*.onnx"), key=_piper_sort_key):
             voices.append({"id": f"piper:{model.stem}", "label": _piper_label(model.stem),
                            "engine": "piper"})
-    try:
-        for identifier, label in Espeak.list_voices("gmw/en"):
-            voices.append({"id": f"espeak:{identifier}", "label": f"espeak · {label}",
-                           "engine": "espeak"})
-    except OSError:
-        pass
+    identifier, label = _FALLBACK_ESPEAK
+    voices.append({"id": f"espeak:{identifier}", "label": label, "engine": "espeak"})
     return voices
 
 

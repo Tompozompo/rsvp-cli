@@ -40,6 +40,8 @@ so an MCP client (Lumo desktop: add an HTTP server at
 | `rsvp/text.py` | `Token`, `tokenize(text)` with sentence/clause flags |
 | `rsvp/align.py` | `align(tokens, word_events) -> list[float]` ms per token |
 | `rsvp/speech.py` | `Speech.prepare(text, wpm) -> Utterance` |
+| `rsvp/voice.py` | `Voice` backends: `PiperVoice` (piper .onnx + word alignments), `EspeakVoice`; `available_voices`, `make_voice` |
+| `rsvp/stretch.py` | `TimeStretch` — librubberband time-stretch so piper reaches 900 wpm with word times scaled by the same ratio |
 | `rsvp/player.py` | `Player.play(pcm, sample_rate, on_frame, stop_event)` |
 | `rsvp/view.py` | `TerminalView` — pivot word, progress bar |
 | `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`); emits utterance events |
@@ -55,8 +57,9 @@ speechSynthesis + onboundary), kept for reference.
 
 ## Notes
 
-- Voice is espeak-ng (`en-us`), the only TTS engine installed; swap `Espeak`
-  for a Mac `say`/AVSpeechSynthesizer backend later — the interface only needs
-  PCM plus per-word ms offsets.
+- Voices are piper models in ~/.local/share/rsvp/voices (downloaded with
+  `python3 -m piper.download_voices --download-dir ...`), with espeak as one
+  fallback. Piper's length_scale saturates near 0.3 (~430 wpm), so faster rates
+  time-stretch the PCM with librubberband and scale token times by the ratio.
 - The word timestamps assume espeak-ng reports `text_position` one byte past
   the word start (measured on 1.52); `align` tolerates both `start-1..end`.

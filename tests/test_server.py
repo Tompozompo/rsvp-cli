@@ -124,3 +124,23 @@ def test_post_config_rejects_non_json(server):
     with pytest.raises(urllib.error.HTTPError) as err:
         _post(base + "/config", "not json")
     assert err.value.code == 400
+
+
+def test_post_config_accepts_high_wpm_ceiling(server):
+    base, speaker, _ = server
+    assert _post(base + "/config", json.dumps({"wpm": 900}))["wpm"] == 900
+    assert speaker.wpm == 900
+
+
+def test_post_config_rejects_above_ceiling(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/config", json.dumps({"wpm": 1500}))
+    assert err.value.code == 400
+
+
+def test_voices_endpoint_has_single_espeak_fallback(server):
+    base, _, _ = server
+    payload = json.loads(urllib.request.urlopen(base + "/voices").read())
+    espeak = [v for v in payload["voices"] if v["engine"] == "espeak"]
+    assert len(espeak) == 1
