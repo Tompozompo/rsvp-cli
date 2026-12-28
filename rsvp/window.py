@@ -1,4 +1,5 @@
 """GTK4 control window for the rsvp bridge: pause, seek, wpm, voice, volume."""
+import bisect
 import json
 import subprocess
 import threading
@@ -11,6 +12,8 @@ from .text import pivot_index
 DEFAULT_BRIDGE = "http://127.0.0.1:8766"
 WPM_MIN, WPM_MAX = 120, 900
 POLL_MS = 300
+TICK_MS = 16
+DISPLAY_DELAY_MS = 15.0
 ECHO_HOLD_S = 1.0
 SIDE_W = 100
 SIDE_CHARS = 16
@@ -57,6 +60,13 @@ def _icon_button(Gtk, icon_name: str, tooltip: str, on_click):
     button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda *_: on_click())
     return button
+
+
+def current_word(tokens: list, elapsed_ms: float) -> str:
+    """Token whose start time is the latest at or before elapsed_ms."""
+    times = [t for _, t in tokens]
+    idx = max(0, min(len(tokens) - 1, bisect.bisect_right(times, elapsed_ms) - 1))
+    return tokens[idx][0]
 
 
 def _import_gtk():
@@ -134,6 +144,11 @@ class ControlWindow:
         self._voice_hold_until = 0.0
         self._polling = False
         self._timer = 0
+        self._tick_timer = 0
+        self._tokens: list | None = None
+        self._duration = 0.0
+        self._elapsed_base = 0.0
+        self._stamp = 0.0
         self._unmuted_volume = 1.0
         self._muted = False
 
@@ -349,22 +364,22 @@ class ControlWindow:
         pending = int(state.get("pending") or 0)
         wpm = int(state.get("wpm") or 300)
         volume = float(state.get("volume") if state.get("volume") is not None else 1.0)
-        word = state.get("word")
-        duration = float(state.get("duration_ms") or 0.0)
-        elapsed = float(state.get("elapsed_ms") or 0.0)
 
+        self._tokens = state.get("tokens")
+        self._duration = float(state.get("duration_ms") or 0.0)
+        self._elapsed_base = float(state.get("elapsed_ms") or 0.0)
+        self._stamp = float(state.get("stamp") or time.monotonic())
         if self._paused:
             self.status.set_text(f"paused · {wpm} wpm · {pending} queued")
-        elif word:
+        elif self._tokens:
             self.status.set_text(f"speaking · {wpm} wpm · {pending} queued")
         else:
             self.status.set_text(f"idle · {wpm} wpm · {pending} queued")
-        self._render_word(word)
-        self.progress.set_fraction(min(1.0, elapsed / duration) if duration > 0 else 0.0)
+        self._tick()
         self.toggle.set_icon_name("media-playback-start-symbolic" if self._paused
                                   else "media-playback-pause-symbolic")
         self.toggle.set_sensitive(True)
-        self.stop.set_sensitive(pending > 0 or word is not None)
+        self.stop.set_sensitive(pending > 0 or bool(self._tokens))
 
         self.wpm.set(wpm)
         self.volume.set(round(volume * 100))
@@ -375,10 +390,32 @@ class ControlWindow:
                 self._voice_hold_until = time.monotonic() + ECHO_HOLD_S
                 self.voice.set_selected(idx)
 
+    def _tick(self) -> bool:
+        """Advance the displayed word on the local clock between /state polls."""
+        tokens = self._tokens
+        if not tokens:
+            self._render_word(None)
+            self.progress.set_fraction(0.0)
+            return True
+        elapsed = self._elapsed_base
+        if not self._paused:
+            elapsed += (time.monotonic() - self._stamp) * 1000.0
+        elapsed += DISPLAY_DELAY_MS
+        if elapsed >= self._duration > 0:
+            self._render_word(None)
+            self.progress.set_fraction(1.0)
+            return True
+        self._render_word(current_word(tokens, elapsed))
+        if self._duration > 0:
+            self.progress.set_fraction(min(1.0, elapsed / self._duration))
+        return True
+
     def _on_close(self, *_args):
-        if self._timer:
-            self._GLib.source_remove(self._timer)
-            self._timer = 0
+        for name in ("_timer", "_tick_timer"):
+            timer = getattr(self, name)
+            if timer:
+                self._GLib.source_remove(timer)
+                setattr(self, name, 0)
         return False
 
     def present(self):
@@ -386,6 +423,8 @@ class ControlWindow:
         self._poll_async()
         if not self._timer:
             self._timer = self._GLib.timeout_add(POLL_MS, self._poll)
+        if not self._tick_timer:
+            self._tick_timer = self._GLib.timeout_add(TICK_MS, self._tick)
 
 
 CSS = """

@@ -1,6 +1,7 @@
 import bisect
 import queue
 import threading
+import time
 import uuid
 
 from .player import Player
@@ -41,6 +42,7 @@ class Speaker:
         self._duration_ms = 0.0
         self._utt: Utterance | None = None
         self._token_index = 0
+        self._tokens: list[list] | None = None
         self._seek_target: int | None = None
         self._restart = False
 
@@ -115,8 +117,10 @@ class Speaker:
                 "volume": round(self._volume, 3),
                 "word": self._word,
                 "index": self._token_index if self._utt is not None else None,
+                "tokens": self._tokens,
                 "elapsed_ms": round(self._elapsed_ms, 1),
                 "duration_ms": round(self._duration_ms, 1),
+                "stamp": round(time.monotonic(), 4),
             }
 
     def seek(self, index: int | None = None, direction: str | None = None) -> bool:
@@ -202,6 +206,7 @@ class Speaker:
             self._word = None
             self._elapsed_ms = 0.0
             self._duration_ms = 0.0
+            self._tokens = None
 
     def _play_from(self, utt: Utterance, start_index: int) -> None:
         start_ms = utt.times_ms[start_index]
@@ -240,6 +245,7 @@ class Speaker:
             self._word = tokens[0].text
             self._elapsed_ms = 0.0
             self._duration_ms = sub.duration_ms
+            self._tokens = [[t.text, round(ms, 1)] for t, ms in zip(tokens, times)]
         self._abort.clear()
         self._view.begin(sub)
         try:
