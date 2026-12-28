@@ -21,3 +21,17 @@ def tokenize(text: str) -> list[Token]:
               end_clause=bool(_CLAUSE_END.search(m.group())))
         for m in re.finditer(r'\S+', text)
     ]
+
+
+def pivot_index(word: str) -> int:
+    """ORP (optimal recognition point) letter index, Spritz length table."""
+    n = len(word)
+    if n <= 2:
+        return 0
+    if n <= 5:
+        return 1
+    if n <= 9:
+        return 2
+    if n <= 13:
+        return 3
+    return 4

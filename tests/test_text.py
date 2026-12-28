@@ -1,4 +1,4 @@
-from rsvp.text import tokenize
+from rsvp.text import pivot_index, tokenize
 
 
 def test_splits_on_whitespace():
@@ -29,3 +29,8 @@ def test_plain_word_has_no_flags():
 def test_empty_text():
     assert tokenize("") == []
     assert tokenize("   \n ") == []
+
+
+def test_pivot_index_uses_spritz_length_table():
+    assert [pivot_index(w) for w in ("a", "of", "the", "word", "five!", "sixsix", "ninechars",
+                                     "thirteenchars", "fourteencharsx")] == [0, 0, 1, 1, 1, 2, 2, 3, 4]

@@ -6,10 +6,13 @@ import time
 import urllib.error
 import urllib.request
 
+from .text import pivot_index
+
 DEFAULT_BRIDGE = "http://127.0.0.1:8766"
 WPM_MIN, WPM_MAX = 120, 900
 POLL_MS = 300
 ECHO_HOLD_S = 1.0
+PIVOT_PAD = 12
 
 
 class BridgeClient:
@@ -130,10 +133,25 @@ class ControlWindow:
         self.status.add_css_class("dim-label")
         box.append(self.status)
 
-        self.word = Gtk.Label(label="—")
-        self.word.add_css_class("title-1")
-        self.word.set_ellipsize(3)
-        box.append(self.word)
+        word_row = Gtk.Box(spacing=0, halign=Gtk.Align.CENTER)
+        self._pad_before = Gtk.Label(label="", xalign=1.0)
+        self._pad_before.set_width_chars(PIVOT_PAD)
+        self._pad_after = Gtk.Label(label="", xalign=0.0)
+        self._pad_after.set_width_chars(PIVOT_PAD)
+        self._pivot = Gtk.Label(label="", xalign=0.5)
+        self._left = Gtk.Label(label="", xalign=1.0)
+        self._right = Gtk.Label(label="", xalign=0.0)
+        word_row.append(self._pad_before)
+        word_row.append(self._left)
+        word_row.append(self._pivot)
+        word_row.append(self._right)
+        word_row.append(self._pad_after)
+        for label in (self._pad_before, self._left, self._pivot, self._right, self._pad_after):
+            label.add_css_class("title-1")
+        self._pivot.add_css_class("pivot")
+        word_row.set_margin_top(8)
+        word_row.set_margin_bottom(8)
+        box.append(word_row)
 
         self.progress = Gtk.ProgressBar()
         box.append(self.progress)
@@ -254,14 +272,25 @@ class ControlWindow:
 
     def _poll(self) -> bool:
         self._poll_async()
-        return False
+        return True
 
     def _apply_offline(self):
         self.status.set_text("bridge not running")
-        self.word.set_text("—")
+        self._render_word(None)
         self.progress.set_fraction(0.0)
         self.toggle.set_sensitive(False)
         self.stop.set_sensitive(False)
+
+    def _render_word(self, word: str | None):
+        """Show the word with its optimal-recognition-point letter in red at a fixed spot."""
+        if not word:
+            for label in (self._left, self._pivot, self._right):
+                label.set_text("")
+            return
+        idx = pivot_index(word)
+        self._left.set_text(word[:idx])
+        self._pivot.set_text(word[idx:idx + 1])
+        self._right.set_text(word[idx + 1:])
 
     def _apply_state(self, state: dict):
         self._paused = bool(state.get("paused"))
@@ -278,7 +307,7 @@ class ControlWindow:
             self.status.set_text(f"speaking · {wpm} wpm · {pending} queued")
         else:
             self.status.set_text(f"idle · {wpm} wpm · {pending} queued")
-        self.word.set_text(word or "—")
+        self._render_word(word)
         self.progress.set_fraction(min(1.0, elapsed / duration) if duration > 0 else 0.0)
         self.toggle.set_label("Play" if self._paused else "Pause")
         self.toggle.set_sensitive(True)
@@ -301,13 +330,33 @@ class ControlWindow:
 
     def present(self):
         self.window.present()
-        self._poll()
-        self._timer = self._GLib.timeout_add(POLL_MS, self._poll)
+        self._poll_async()
+        if not self._timer:
+            self._timer = self._GLib.timeout_add(POLL_MS, self._poll)
+
+
+CSS = """
+.pivot { color: #c0392b; }
+"""
+
+
+def _install_css():
+    import gi
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gtk
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_string(CSS)
+    Gtk.StyleContext.add_provider_for_display(display, provider,
+                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
 def main(_argv=None) -> int:
     Gtk, _ = _import_gtk()
     app = Gtk.Application(application_id="com.tompamon.rsvp.control")
+    _install_css()
     app.connect("activate", lambda a: ControlWindow(a).present())
     return app.run(None) or 0
 
