@@ -12,7 +12,9 @@ DEFAULT_BRIDGE = "http://127.0.0.1:8766"
 WPM_MIN, WPM_MAX = 120, 900
 POLL_MS = 300
 ECHO_HOLD_S = 1.0
-PIVOT_PAD = 12
+SIDE_W = 120
+PIVOT_W = 36
+SIDE_CHARS = 16
 
 
 class BridgeClient:
@@ -133,22 +135,26 @@ class ControlWindow:
         self.status.add_css_class("dim-label")
         box.append(self.status)
 
-        word_row = Gtk.Box(spacing=0, halign=Gtk.Align.CENTER)
-        self._pad_before = Gtk.Label(label="", xalign=1.0)
-        self._pad_before.set_width_chars(PIVOT_PAD)
-        self._pad_after = Gtk.Label(label="", xalign=0.0)
-        self._pad_after.set_width_chars(PIVOT_PAD)
-        self._pivot = Gtk.Label(label="", xalign=0.5)
+        word_row = Gtk.Box(spacing=0)
+        word_row.set_hexpand(True)
         self._left = Gtk.Label(label="", xalign=1.0)
+        self._left.set_size_request(SIDE_W, -1)
+        self._left.set_hexpand(True)
+        self._left.set_max_width_chars(SIDE_CHARS)
+        self._left.set_ellipsize(3)
+        self._pivot = Gtk.Label(label="", xalign=0.5)
+        self._pivot.set_size_request(PIVOT_W, -1)
         self._right = Gtk.Label(label="", xalign=0.0)
-        word_row.append(self._pad_before)
+        self._right.set_size_request(SIDE_W, -1)
+        self._right.set_hexpand(True)
+        self._right.set_max_width_chars(SIDE_CHARS)
+        self._right.set_ellipsize(3)
+        for label in (self._left, self._pivot, self._right):
+            label.add_css_class("title-1")
+        self._pivot.add_css_class("pivot")
         word_row.append(self._left)
         word_row.append(self._pivot)
         word_row.append(self._right)
-        word_row.append(self._pad_after)
-        for label in (self._pad_before, self._left, self._pivot, self._right, self._pad_after):
-            label.add_css_class("title-1")
-        self._pivot.add_css_class("pivot")
         word_row.set_margin_top(8)
         word_row.set_margin_bottom(8)
         box.append(word_row)
@@ -282,7 +288,7 @@ class ControlWindow:
         self.stop.set_sensitive(False)
 
     def _render_word(self, word: str | None):
-        """Show the word with its optimal-recognition-point letter in red at a fixed spot."""
+        """Pivot letter stays at a fixed x; the rest of the word grows left/right."""
         if not word:
             for label in (self._left, self._pivot, self._right):
                 label.set_text("")
