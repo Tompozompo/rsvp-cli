@@ -192,6 +192,7 @@ class ControlWindow:
         box.append(self.progress)
 
         buttons = Gtk.Box(spacing=8)
+        buttons.set_halign(Gtk.Align.CENTER)
         self.prev_sentence = _icon_button(Gtk, "media-skip-backward-symbolic", "Previous sentence (p)",
                                           lambda: self._seek("prev"))
         self.toggle = _icon_button(Gtk, "media-playback-pause-symbolic", "Pause (space)", self._toggle)
