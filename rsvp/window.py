@@ -12,8 +12,7 @@ DEFAULT_BRIDGE = "http://127.0.0.1:8766"
 WPM_MIN, WPM_MAX = 120, 900
 POLL_MS = 300
 ECHO_HOLD_S = 1.0
-SIDE_W = 120
-PIVOT_W = 36
+SIDE_W = 100
 SIDE_CHARS = 16
 
 
@@ -143,7 +142,7 @@ class ControlWindow:
         self._left.set_max_width_chars(SIDE_CHARS)
         self._left.set_ellipsize(3)
         self._pivot = Gtk.Label(label="", xalign=0.5)
-        self._pivot.set_size_request(PIVOT_W, -1)
+        self._pivot.set_width_chars(1)
         self._right = Gtk.Label(label="", xalign=0.0)
         self._right.set_size_request(SIDE_W, -1)
         self._right.set_hexpand(True)
