@@ -3,6 +3,7 @@ import signal
 import sys
 import threading
 
+from .config import Settings
 from .player import Player
 from .server import EventHub, serve
 from .speaker import Speaker
@@ -36,8 +37,17 @@ def main(argv=None):
 
     if args.serve:
         hub = EventHub()
-        speech = Speech(voice=make_voice(args.voice)) if args.voice else Speech()
-        speaker = Speaker(speech=speech, wpm=args.wpm, on_event=hub.publish)
+        saved = Settings().load()
+        voice_id = args.voice or saved.get("voice")
+        if voice_id:
+            try:
+                speech = Speech(voice=make_voice(voice_id))
+            except (ValueError, OSError):
+                speech = Speech()
+        else:
+            speech = Speech()
+        speaker = Speaker(speech=speech, wpm=saved.get("wpm") or args.wpm, on_event=hub.publish)
+        speaker.set_volume(saved.get("volume", 1.0))
         threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
                          daemon=True).start()
         if args.watch_lumo:

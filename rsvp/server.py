@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .mcp import McpHandler, handle_jsonrpc
 from .speaker import Speaker
+from .config import Settings
 from .voice import available_voices, make_voice
 
 
@@ -49,8 +50,10 @@ def _cors_origins(origin: str | None, allowed: set[str]) -> str | None:
 
 
 def make_handler(speaker: Speaker, hub: EventHub | None = None,
-                 allowed_origins: set[str] | None = None):
+                 allowed_origins: set[str] | None = None,
+                 settings: Settings | None = None):
     hub = hub or EventHub()
+    settings = settings if settings is not None else Settings()
     mcp = McpHandler(speaker)
     allowed_origins = allowed_origins or {"https://tompamon.com", "http://localhost:8765",
                                           "http://127.0.0.1:8765"}
@@ -179,6 +182,8 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                     self.send_error(400, "volume must be a number in 0..1")
                     return
                 speaker.set_volume(float(volume))
+            settings.update({"wpm": speaker.wpm, "voice": speaker.voice,
+                             "volume": speaker.volume})
             self._json({"ok": True, "wpm": speaker.wpm, "voice": speaker.voice,
                         "volume": speaker.volume})
 
@@ -187,6 +192,7 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                 self.send_error(400, "volume must be a number in 0..1")
                 return
             speaker.set_volume(float(volume))
+            settings.update({"volume": speaker.volume})
             self._json({"ok": True, "volume": speaker.volume})
 
         def _seek(self, payload: dict):

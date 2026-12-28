@@ -6,6 +6,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from rsvp.config import Settings
 from rsvp.server import EventHub, make_handler
 
 
@@ -51,10 +52,11 @@ class FakeSpeaker:
 
 
 @pytest.fixture()
-def server():
+def server(tmp_path):
     speaker = FakeSpeaker()
     hub = EventHub()
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(speaker, hub))
+    settings = Settings(tmp_path / "config.json")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(speaker, hub, settings=settings))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", speaker, hub
     httpd.shutdown()
@@ -226,3 +228,16 @@ def test_post_seek_rejects_empty_payload(server):
     with pytest.raises(urllib.error.HTTPError) as err:
         _post(base + "/seek", json.dumps({}))
     assert err.value.code == 400
+
+
+def test_config_persists_across_handler_restart(tmp_path):
+    config = tmp_path / "config.json"
+    settings = Settings(config)
+    speaker = FakeSpeaker()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(speaker, EventHub(), settings=settings))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    _post(base + "/config", json.dumps({"wpm": 700, "volume": 0.3}))
+    httpd.shutdown()
+    saved = Settings(config).load()
+    assert saved["wpm"] == 700 and saved["volume"] == 0.3 and saved["voice"]
