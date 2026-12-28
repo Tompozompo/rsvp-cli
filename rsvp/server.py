@@ -144,6 +144,12 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                     return
                 self._configure_volume(payload.get("volume"))
                 return
+            if path == "/seek":
+                payload = self._json_body(body)
+                if payload is None:
+                    return
+                self._seek(payload)
+                return
             if path != "/say":
                 self.send_error(404)
                 return
@@ -182,6 +188,15 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                 return
             speaker.set_volume(float(volume))
             self._json({"ok": True, "volume": speaker.volume})
+
+        def _seek(self, payload: dict):
+            index = payload.get("index")
+            direction = payload.get("direction")
+            if index is None and direction not in ("next", "prev"):
+                self.send_error(400, "seek needs index or direction next|prev")
+                return
+            found = speaker.seek(index=index, direction=direction)
+            self._json({"ok": True, "seeking": found})
 
         def _json_body(self, body: bytes):
             try:

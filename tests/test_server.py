@@ -38,6 +38,9 @@ class FakeSpeaker:
     def set_volume(self, volume):
         self.volume = max(0.0, min(1.0, volume))
 
+    def seek(self, index=None, direction=None):
+        return self.word is not None
+
     def snapshot(self):
         return {"pending": self.pending(), "wpm": self.wpm, "voice": self.voice,
                 "paused": self.paused, "volume": self.volume,
@@ -207,4 +210,19 @@ def test_post_volume_rejects_out_of_range(server):
     base, _, _ = server
     with pytest.raises(urllib.error.HTTPError) as err:
         _post(base + "/volume", json.dumps({"volume": 1.5}))
+    assert err.value.code == 400
+
+
+def test_post_seek_next_sentence(server):
+    base, speaker, _ = server
+    speaker.word = "hello"
+    assert _post(base + "/seek", json.dumps({"direction": "next"})) == {"ok": True, "seeking": True}
+    speaker.word = None
+    assert _post(base + "/seek", json.dumps({"direction": "prev"})) == {"ok": True, "seeking": False}
+
+
+def test_post_seek_rejects_empty_payload(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/seek", json.dumps({}))
     assert err.value.code == 400

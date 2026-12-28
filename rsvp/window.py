@@ -1,13 +1,15 @@
-"""GTK4 control window for the rsvp bridge: pause, wpm, voice, volume."""
+"""GTK4 control window for the rsvp bridge: pause, seek, wpm, voice, volume."""
 import json
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 
 DEFAULT_BRIDGE = "http://127.0.0.1:8766"
 WPM_MIN, WPM_MAX = 120, 900
 POLL_MS = 300
+ECHO_HOLD_S = 1.0
 
 
 class BridgeClient:
@@ -55,11 +57,16 @@ def _import_gtk():
 
 
 class Slider:
-    """Label, scale and value readout wired to a callback."""
+    """Label, scale and value readout wired to a callback.
+
+    Server echoes are ignored while the user is dragging or for a short hold
+    after a local change, so the scale never snaps back mid-drag.
+    """
 
     def __init__(self, Gtk, name: str, lo: int, hi: int, step: int, on_change, suffix: str = ""):
         self._on_change = on_change
         self._syncing = False
+        self._hold_until = 0.0
         self.box = Gtk.Box(spacing=8)
         self.box.append(Gtk.Label(label=name))
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
@@ -72,14 +79,21 @@ class Slider:
         self.box.append(self.scale)
         self.box.append(self.value_label)
 
+    @property
+    def value(self) -> int:
+        return int(round(self.scale.get_value()))
+
     def _changed(self, scale):
         if self._syncing:
             return
         value = int(round(scale.get_value()))
         self.value_label.set_text(f"{value}{self.suffix}")
+        self._hold_until = time.monotonic() + ECHO_HOLD_S
         self._on_change(value)
 
     def set(self, value: int):
+        if time.monotonic() < self._hold_until or self.value == value:
+            return
         self._syncing = True
         try:
             self.scale.set_value(value)
@@ -100,10 +114,12 @@ class ControlWindow:
         self._reachable = False
         self._voices_loaded = False
         self._voice_ids: list[str] = []
+        self._voice_hold_until = 0.0
+        self._polling = False
         self._timer = 0
 
         self.window = Gtk.ApplicationWindow(application=app, title="RSVP Reader")
-        self.window.set_default_size(440, 0)
+        self.window.set_default_size(460, 0)
         self.window.connect("close-request", self._on_close)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -133,6 +149,16 @@ class ControlWindow:
             buttons.append(button)
         box.append(buttons)
 
+        seek_row = Gtk.Box(spacing=8)
+        self.prev_sentence = Gtk.Button(label="∥ Prev sentence")
+        self.prev_sentence.connect("clicked", lambda *_: self._seek("prev"))
+        self.next_sentence = Gtk.Button(label="Next sentence ∥")
+        self.next_sentence.connect("clicked", lambda *_: self._seek("next"))
+        for button in (self.prev_sentence, self.next_sentence):
+            button.set_hexpand(True)
+            seek_row.append(button)
+        box.append(seek_row)
+
         self.wpm = Slider(Gtk, "WPM", WPM_MIN, WPM_MAX, 10, self._set_wpm)
         box.append(self.wpm.box)
         self.volume = Slider(Gtk, "Volume", 0, 100, 5, self._set_volume, suffix="%")
@@ -147,7 +173,7 @@ class ControlWindow:
         box.append(voice_row)
 
     def _set_wpm(self, wpm: int):
-        self._queue(self._send_config, {"wpm": wpm})
+        self._queue(self._send_config, {"wpm": int(wpm)})
 
     def _set_volume(self, pct: int):
         self._queue(self._send_config, {"volume": round(pct / 100.0, 2)})
@@ -155,9 +181,15 @@ class ControlWindow:
     def _toggle(self):
         self._queue(self._post, "/resume" if self._paused else "/pause")
 
+    def _seek(self, direction: str):
+        self._queue(self._post_payload, "/seek", {"direction": direction})
+
     def _on_voice(self, dropdown, _param):
+        if time.monotonic() < self._voice_hold_until:
+            return
         idx = dropdown.get_selected()
         if 0 <= idx < len(self._voice_ids):
+            self._voice_hold_until = time.monotonic() + ECHO_HOLD_S
             self._queue(self._send_config, {"voice": self._voice_ids[idx]})
 
     def _queue(self, fn, *args):
@@ -165,39 +197,63 @@ class ControlWindow:
 
     def _post(self, path: str):
         self.client.post(path)
-        self._GLib.idle_add(self._poll)
+        self._refresh()
+
+    def _post_payload(self, path: str, payload: dict):
+        self.client.post(path, payload)
+        self._refresh()
 
     def _send_config(self, payload: dict):
         self.client.post("/config", payload)
-        self._GLib.idle_add(self._poll)
+        self._refresh()
 
     def _systemctl(self, action: str):
         systemctl(action)
-        self._GLib.idle_add(self._poll)
+        self._refresh()
 
-    def _load_voices(self):
-        info = self.client.voices()
-        if not info:
-            return
-        self._voices_loaded = True
-        self._voice_ids = [v["id"] for v in info.get("voices", [])]
-        labels = [v["label"] for v in info.get("voices", [])]
-        self.voice.set_model(self._Gtk.StringList.new(labels or ["—"]))
-        current = info.get("current")
-        if current in self._voice_ids:
-            self.voice.set_selected(self._voice_ids.index(current))
+    def _refresh(self):
+        self._GLib.idle_add(self._poll_async)
 
-    def _poll(self) -> bool:
-        state = self.client.state()
+    def _poll_async(self) -> bool:
+        """Fetch state off the GTK thread and apply it on the main loop."""
+        if self._polling:
+            return False
+        self._polling = True
+
+        def work():
+            state = self.client.state()
+            voices = self.client.voices() if not self._voices_loaded else None
+            self._GLib.idle_add(self._apply_remote, state, voices)
+
+        threading.Thread(target=work, daemon=True).start()
+        return False
+
+    def _apply_remote(self, state, voices):
+        self._polling = False
         if state is None:
             if self._reachable:
                 self._reachable = False
                 self._apply_offline()
             return False
-        if not self._reachable or not self._voices_loaded:
+        if not self._reachable:
             self._reachable = True
-            self._load_voices()
+        if voices and not self._voices_loaded:
+            self._install_voices(voices)
         self._apply_state(state)
+        return False
+
+    def _install_voices(self, info: dict):
+        self._voice_ids = [v["id"] for v in info.get("voices", [])]
+        labels = [v["label"] for v in info.get("voices", [])]
+        self._voice_hold_until = time.monotonic() + ECHO_HOLD_S
+        self.voice.set_model(self._Gtk.StringList.new(labels or ["—"]))
+        current = info.get("current")
+        if current in self._voice_ids:
+            self.voice.set_selected(self._voice_ids.index(current))
+        self._voices_loaded = True
+
+    def _poll(self) -> bool:
+        self._poll_async()
         return False
 
     def _apply_offline(self):
@@ -231,8 +287,11 @@ class ControlWindow:
         self.wpm.set(wpm)
         self.volume.set(round(volume * 100))
         voice = state.get("voice")
-        if voice in self._voice_ids:
-            self.voice.set_selected(self._voice_ids.index(voice))
+        if voice in self._voice_ids and time.monotonic() >= self._voice_hold_until:
+            idx = self._voice_ids.index(voice)
+            if self.voice.get_selected() != idx:
+                self._voice_hold_until = time.monotonic() + ECHO_HOLD_S
+                self.voice.set_selected(idx)
 
     def _on_close(self, *_args):
         if self._timer:
