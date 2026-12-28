@@ -1,0 +1,14 @@
+[Unit]
+Description=RSVP reader tray indicator (StatusNotifierItem)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/tom/Documents/lumos-dir/rsvp-cli
+ExecStart=/usr/bin/python3 -m rsvp.tray
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

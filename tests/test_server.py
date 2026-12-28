@@ -14,12 +14,34 @@ class FakeSpeaker:
         self.said = []
         self.wpm = 300
         self.voice = "espeak:gmw/en-US"
+        self.paused = False
+        self.cleared = 0
+        self.volume = 1.0
+        self.word = None
 
     def say(self, text, wpm=None, voice=None):
         self.said.append(text)
 
     def set_voice(self, voice_id):
         self.voice = voice_id
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def clear(self):
+        self.cleared += 1
+        self.said.clear()
+
+    def set_volume(self, volume):
+        self.volume = max(0.0, min(1.0, volume))
+
+    def snapshot(self):
+        return {"pending": self.pending(), "wpm": self.wpm, "voice": self.voice,
+                "paused": self.paused, "volume": self.volume,
+                "word": self.word, "elapsed_ms": 0.0, "duration_ms": 0.0}
 
     def pending(self):
         return len(self.said)
@@ -98,7 +120,7 @@ def test_post_config_sets_wpm_and_voice(server):
     base, speaker, _ = server
     voice_id = json.loads(urllib.request.urlopen(base + "/voices").read())["voices"][0]["id"]
     result = _post(base + "/config", json.dumps({"wpm": 420, "voice": voice_id}))
-    assert result == {"ok": True, "wpm": 420, "voice": voice_id}
+    assert result == {"ok": True, "wpm": 420, "voice": voice_id, "volume": 1.0}
     assert speaker.wpm == 420
     with urllib.request.urlopen(base + "/state") as resp:
         state = json.loads(resp.read())
@@ -144,3 +166,45 @@ def test_voices_endpoint_has_single_espeak_fallback(server):
     payload = json.loads(urllib.request.urlopen(base + "/voices").read())
     espeak = [v for v in payload["voices"] if v["engine"] == "espeak"]
     assert len(espeak) == 1
+
+
+def test_pause_resume_and_state(server):
+    base, speaker, _ = server
+    assert _post(base + "/pause", "")["paused"] is True
+    assert speaker.paused is True
+    state = json.loads(urllib.request.urlopen(base + "/state").read())
+    assert state["paused"] is True
+    assert _post(base + "/resume", "")["paused"] is False
+    assert speaker.paused is False
+
+
+def test_stop_clears_queue(server):
+    base, speaker, _ = server
+    _post(base + "/say", "one")
+    _post(base + "/say", "two")
+    result = _post(base + "/stop", "")
+    assert result == {"ok": True, "pending": 0}
+    assert speaker.cleared == 1 and speaker.said == []
+
+
+def test_state_reports_volume_and_word(server):
+    base, speaker, _ = server
+    speaker.word = "hello"
+    _post(base + "/config", json.dumps({"volume": 0.25}))
+    state = json.loads(urllib.request.urlopen(base + "/state").read())
+    assert state["volume"] == 0.25
+    assert state["word"] == "hello"
+    assert speaker.volume == 0.25
+
+
+def test_post_volume_sets_gain(server):
+    base, speaker, _ = server
+    assert _post(base + "/volume", json.dumps({"volume": 0.2})) == {"ok": True, "volume": 0.2}
+    assert speaker.volume == 0.2
+
+
+def test_post_volume_rejects_out_of_range(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/volume", json.dumps({"volume": 1.5}))
+    assert err.value.code == 400

@@ -15,6 +15,13 @@ python3 -m rsvp --serve --watch-lumo # also speak each finished Lumo desktop rep
 curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say
 ```
 
+`rsvp/tray.py` (`rsvp-tray.service`) is a StatusNotifierItem tray icon: it shows
+only while the bridge answers and exposes Pause/Play, Stop, Controls, Restart
+and Quit. `rsvp/window.py` is the GTK4 control window (also in the app grid as
+"RSVP Reader"): live word, progress, Pause/Play, Stop, Restart, WPM, voice and
+volume. Volume is applied as a gain on the PCM blocks in `Player`, so it
+changes mid-utterance; `POST /volume {"volume": 0..1}` sets it.
+
 `--serve` also speaks MCP: `POST /mcp` (JSON-RPC 2.0) exposes a `speak` tool,
 so an MCP client (Lumo desktop: add an HTTP server at
 `http://127.0.0.1:8766/mcp`) gets a first-class way to read text aloud here.
@@ -44,8 +51,10 @@ so an MCP client (Lumo desktop: add an HTTP server at
 | `rsvp/stretch.py` | `TimeStretch` — librubberband time-stretch so piper reaches 900 wpm with word times scaled by the same ratio |
 | `rsvp/player.py` | `Player.play(pcm, sample_rate, on_frame, stop_event)` |
 | `rsvp/view.py` | `TerminalView` — pivot word, progress bar |
-| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`); emits utterance events |
-| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /now` / `/events` (SSE), `POST /say`, `POST /mcp` |
+| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`, `pause`, `resume`, `clear`, `set_volume`, `snapshot`); emits utterance events |
+| `rsvp/tray.py` | `Tray` — StatusNotifierItem tray icon + dbusmenu for the bridge |
+| `rsvp/window.py` | `ControlWindow` — GTK4 control window (`BridgeClient`, `Slider`) |
+| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /state`, `/voices`, `/events` (SSE), `POST /say`, `/config`, `/volume`, `/pause`, `/resume`, `/stop`, `/mcp` |
 | `rsvp/mcp.py` | `McpHandler`, `handle_jsonrpc` — `initialize`, `tools/list`, `tools/call` (`speak`) |
 | `rsvp/lumo.py` | `AtspiSource`, `latest_reply` — reads the Lumo desktop transcript via AT-SPI |
 | `rsvp/watcher.py` | `LumoWatcher` — polls the transcript, speaks each finished reply once |

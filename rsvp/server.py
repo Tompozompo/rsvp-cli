@@ -79,8 +79,7 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
             if path == "/events":
                 self._events()
             elif path in ("/", "/state"):
-                self._json({"ok": True, "pending": speaker.pending(), "wpm": speaker.wpm,
-                            "voice": speaker.voice})
+                self._json({"ok": True, **speaker.snapshot()})
             elif path == "/voices":
                 self._json({"ok": True, "voices": available_voices(), "current": speaker.voice})
             elif path == "/mcp":
@@ -127,6 +126,24 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                     return
                 self._configure(payload)
                 return
+            if path == "/pause":
+                speaker.pause()
+                self._json({"ok": True, "paused": True})
+                return
+            if path == "/resume":
+                speaker.resume()
+                self._json({"ok": True, "paused": False})
+                return
+            if path == "/stop":
+                speaker.clear()
+                self._json({"ok": True, "pending": speaker.pending()})
+                return
+            if path == "/volume":
+                payload = self._json_body(body)
+                if payload is None:
+                    return
+                self._configure_volume(payload.get("volume"))
+                return
             if path != "/say":
                 self.send_error(404)
                 return
@@ -150,7 +167,21 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
                     self.send_error(400, "unknown voice")
                     return
                 speaker.set_voice(voice_id)
-            self._json({"ok": True, "wpm": speaker.wpm, "voice": speaker.voice})
+            volume = payload.get("volume")
+            if volume is not None:
+                if not isinstance(volume, (int, float)) or not 0.0 <= volume <= 1.0:
+                    self.send_error(400, "volume must be a number in 0..1")
+                    return
+                speaker.set_volume(float(volume))
+            self._json({"ok": True, "wpm": speaker.wpm, "voice": speaker.voice,
+                        "volume": speaker.volume})
+
+        def _configure_volume(self, volume):
+            if not isinstance(volume, (int, float)) or not 0.0 <= volume <= 1.0:
+                self.send_error(400, "volume must be a number in 0..1")
+                return
+            speaker.set_volume(float(volume))
+            self._json({"ok": True, "volume": speaker.volume})
 
         def _json_body(self, body: bytes):
             try:
