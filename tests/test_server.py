@@ -18,6 +18,7 @@ class FakeSpeaker:
         self.paused = False
         self.cleared = 0
         self.volume = 1.0
+        self.pause_ms = 0.0
         self.word = None
 
     def say(self, text, wpm=None, voice=None):
@@ -44,7 +45,7 @@ class FakeSpeaker:
 
     def snapshot(self):
         return {"pending": self.pending(), "wpm": self.wpm, "voice": self.voice,
-                "paused": self.paused, "volume": self.volume,
+                "paused": self.paused, "volume": self.volume, "pause_ms": self.pause_ms,
                 "word": self.word, "elapsed_ms": 0.0, "duration_ms": 0.0}
 
     def pending(self):
@@ -125,7 +126,7 @@ def test_post_config_sets_wpm_and_voice(server):
     base, speaker, _ = server
     voice_id = json.loads(urllib.request.urlopen(base + "/voices").read())["voices"][0]["id"]
     result = _post(base + "/config", json.dumps({"wpm": 420, "voice": voice_id}))
-    assert result == {"ok": True, "wpm": 420, "voice": voice_id, "volume": 1.0}
+    assert result == {"ok": True, "wpm": 420, "voice": voice_id, "volume": 1.0, "pause_ms": 0.0}
     assert speaker.wpm == 420
     with urllib.request.urlopen(base + "/state") as resp:
         state = json.loads(resp.read())
@@ -241,3 +242,18 @@ def test_config_persists_across_handler_restart(tmp_path):
     httpd.shutdown()
     saved = Settings(config).load()
     assert saved["wpm"] == 700 and saved["volume"] == 0.3 and saved["voice"]
+
+
+def test_post_config_sets_pause_ms(server):
+    base, speaker, _ = server
+    assert _post(base + "/config", json.dumps({"pause_ms": 250}))["pause_ms"] == 250
+    assert speaker.pause_ms == 250
+    state = json.loads(urllib.request.urlopen(base + "/state").read())
+    assert state["pause_ms"] == 250
+
+
+def test_post_config_rejects_pause_ms_out_of_range(server):
+    base, _, _ = server
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _post(base + "/config", json.dumps({"pause_ms": 5000}))
+    assert err.value.code == 400

@@ -19,7 +19,7 @@ class FakeSpeech:
         self.voice = type("V", (), {"id": "fake:voice"})()
         self._text_ms = text_ms
 
-    def prepare(self, text, wpm=300):
+    def prepare(self, text, wpm=300, pause_ms=0.0):
         self.prepared.append((text, wpm))
         return _utterance(text, self._text_ms)
 

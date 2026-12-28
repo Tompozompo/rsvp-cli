@@ -75,10 +75,15 @@ class Bridge:
             self.speaker.set_voice(voice)
         if "volume" in payload:
             self._apply_volume(payload["volume"])
+        if "pause_ms" in payload:
+            pause_ms = payload["pause_ms"]
+            if not isinstance(pause_ms, (int, float)) or not 0 <= pause_ms <= 2000:
+                raise BadRequest("pause_ms must be a number in 0..2000")
+            self.speaker.pause_ms = float(pause_ms)
         self.settings.update({"wpm": self.speaker.wpm, "voice": self.speaker.voice,
-                              "volume": self.speaker.volume})
+                              "volume": self.speaker.volume, "pause_ms": self.speaker.pause_ms})
         return {"ok": True, "wpm": self.speaker.wpm, "voice": self.speaker.voice,
-                "volume": self.speaker.volume}
+                "volume": self.speaker.volume, "pause_ms": self.speaker.pause_ms}
 
     def set_volume(self, volume) -> dict:
         self._apply_volume(volume)

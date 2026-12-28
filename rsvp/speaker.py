@@ -29,6 +29,7 @@ class Speaker:
         self._player = player or Player()
         self._view = view or TerminalView()
         self._wpm = int(wpm)
+        self._pause_ms = 0.0
         self._on_event = on_event
         self._queue: queue.Queue[tuple[str, int | None, str | None]] = queue.Queue()
         self._stop = threading.Event()
@@ -60,6 +61,14 @@ class Speaker:
             return
         self._wpm = value
         self._request_restart()
+
+    @property
+    def pause_ms(self) -> float:
+        return self._pause_ms
+
+    @pause_ms.setter
+    def pause_ms(self, value: float) -> None:
+        self._pause_ms = max(0.0, float(value))
 
     @property
     def voice(self) -> str:
@@ -116,6 +125,7 @@ class Speaker:
                 "voice": self.voice,
                 "paused": self.paused,
                 "volume": round(self._volume, 3),
+                "pause_ms": round(self._pause_ms, 1),
                 "word": self._word,
                 "index": self._token_index if playing else None,
                 "tokens": self._tokens,
@@ -173,7 +183,7 @@ class Speaker:
             self._speech.use_voice(make_voice(voice))
         start_index = 0
         while not self._stop.is_set():
-            utt = self._speech.prepare(text, wpm)
+            utt = self._speech.prepare(text, wpm, self._pause_ms)
             if not utt.tokens or start_index >= len(utt.tokens):
                 break
             with self._lock:

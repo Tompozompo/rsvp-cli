@@ -43,6 +43,7 @@ def _serve(args) -> int:
     speaker = Speaker(speech=_load_voice(args.voice or saved.get("voice")),
                       wpm=saved.get("wpm") or args.wpm, on_event=hub.publish)
     speaker.set_volume(saved.get("volume", 1.0))
+    speaker.pause_ms = saved.get("pause_ms", 0.0)
     threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
                      daemon=True).start()
     if args.watch_lumo:

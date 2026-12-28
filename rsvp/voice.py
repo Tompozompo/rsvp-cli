@@ -11,8 +11,14 @@ VOICES_DIR = Path.home() / ".local" / "share" / "rsvp" / "voices"
 _PIPER_LENGTH_EXPONENT = 1.586
 _PIPER_MIN_LENGTH_SCALE = 0.3
 _CALIBRATION_TEXT = "The quick brown fox jumps over the lazy dog while the reader waits."
-_QUALITY_RANK = {"high": 0, "medium": 1, "low": 2, "x_low": 3}
-_FALLBACK_ESPEAK = ("gmw/en-US", "espeak · fallback")
+_FALLBACK_ESPEAK = ("gmw/en-US", "espeak")
+# Curated shortlist, best first: (model stem, short label).
+_CURATED_VOICES = (
+    ("en_GB-cori-high", "cori (GB)"),
+    ("en_US-lessac-high", "lessac (US)"),
+    ("en_US-ryan-high", "ryan (US)"),
+    ("en_GB-alan-medium", "alan (GB)"),
+)
 
 
 @dataclass
@@ -133,21 +139,19 @@ def _fit(word_times: list[float], count: int) -> list[float]:
 
 
 def _piper_label(stem: str) -> str:
-    """'en_US-lessac-high' -> 'en_US · lessac · high'"""
+    """Short label for a model stem; curated voices use their short name."""
+    for known, label in _CURATED_VOICES:
+        if stem == known:
+            return label
     return " · ".join(stem.split("-"))
 
 
-def _piper_sort_key(model: Path) -> tuple[int, str]:
-    quality = model.stem.rsplit("-", 1)[-1]
-    return (_QUALITY_RANK.get(quality, len(_QUALITY_RANK)), model.stem)
-
-
 def available_voices(piper_dir: Path = VOICES_DIR) -> list[dict]:
+    """Curated piper shortlist (only models present on disk) plus the espeak fallback."""
     voices = []
-    if piper_dir.is_dir():
-        for model in sorted(piper_dir.glob("*.onnx"), key=_piper_sort_key):
-            voices.append({"id": f"piper:{model.stem}", "label": _piper_label(model.stem),
-                           "engine": "piper"})
+    for stem, label in _CURATED_VOICES:
+        if (piper_dir / f"{stem}.onnx").is_file():
+            voices.append({"id": f"piper:{stem}", "label": label, "engine": "piper"})
     identifier, label = _FALLBACK_ESPEAK
     voices.append({"id": f"espeak:{identifier}", "label": label, "engine": "espeak"})
     return voices

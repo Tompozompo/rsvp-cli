@@ -11,7 +11,7 @@ class Settings:
     def __init__(self, path: Path = CONFIG_PATH):
         self.path = path
 
-    KEYS = ("wpm", "voice", "volume")
+    KEYS = ("wpm", "voice", "volume", "pause_ms")
 
     def update(self, values: dict) -> dict:
         """Merge known keys into the saved config and persist."""

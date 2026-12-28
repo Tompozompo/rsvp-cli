@@ -5,18 +5,22 @@ import numpy as np
 import pytest
 
 from rsvp.text import tokenize
-from rsvp.voice import PiperVoice, _fit, _piper_label, _piper_sort_key, available_voices
+from rsvp.voice import PiperVoice, _fit, _piper_label, available_voices
 
 
 def test_piper_label_formats_dashes():
-    assert _piper_label("en_US-lessac-high") == "en_US · lessac · high"
+    assert _piper_label("en_US-unknown-high") == "en_US · unknown · high"
 
 
-def test_available_voices_lists_piper_quality_order(tmp_path):
-    for stem in ("en_US-amy-medium", "en_GB-cori-high", "en_US-ryan-low"):
+def test_curated_voice_has_short_label():
+    assert _piper_label("en_GB-cori-high") == "cori (GB)"
+
+
+def test_available_voices_is_curated_shortlist_in_order(tmp_path):
+    for stem in ("en_US-amy-medium", "en_GB-cori-high", "en_US-ryan-high", "en_US-lessac-high"):
         (tmp_path / f"{stem}.onnx").write_bytes(b"")
-    ids = [v["id"] for v in available_voices(tmp_path)]
-    assert ids[:3] == ["piper:en_GB-cori-high", "piper:en_US-amy-medium", "piper:en_US-ryan-low"]
+    ids = [v["id"] for v in available_voices(tmp_path) if v["engine"] == "piper"]
+    assert ids == ["piper:en_GB-cori-high", "piper:en_US-lessac-high", "piper:en_US-ryan-high"]
 
 
 def test_available_voices_single_espeak_fallback(tmp_path):
@@ -24,13 +28,7 @@ def test_available_voices_single_espeak_fallback(tmp_path):
     espeak = [v for v in voices if v["engine"] == "espeak"]
     assert len(espeak) == 1
     assert espeak[0]["id"] == "espeak:gmw/en-US"
-
-
-def test_piper_sort_key_ranks_quality():
-    keys = [_piper_sort_key(Path(n)) for n in ("a-low", "b-high", "c-medium")]
-    assert sorted(keys) == [_piper_sort_key(Path("b-high")),
-                            _piper_sort_key(Path("c-medium")),
-                            _piper_sort_key(Path("a-low"))]
+    assert voices[0]["engine"] == "espeak"
 
 
 def test_fit_resamples_anchors():

@@ -7,6 +7,7 @@ from .client import BridgeClient, systemctl
 from .text import pivot_index
 
 WPM_MIN, WPM_MAX = 120, 900
+PAUSE_MAX_MS = 1000
 POLL_MS = 300
 TICK_MS = 16
 DISPLAY_DELAY_MS = 15.0
@@ -179,6 +180,8 @@ class ControlWindow:
         Gtk = self._Gtk
         self.wpm = Slider(Gtk, "WPM", WPM_MIN, WPM_MAX, 10, self._set_wpm)
         box.append(self.wpm.box)
+        self.pause = Slider(Gtk, "Pause", 0, PAUSE_MAX_MS, 25, self._set_pause, suffix=" ms")
+        box.append(self.pause.box)
         self.mute = self._icon_button("audio-volume-muted-symbolic", "Mute (m)", self._toggle_mute)
         self.volume = Slider(Gtk, None, 0, 100, 5, self._set_volume, suffix="%",
                              trailing=self.mute, icon_name="audio-volume-high-symbolic")
@@ -214,6 +217,9 @@ class ControlWindow:
 
     def _set_wpm(self, wpm: int):
         self._send("/config", {"wpm": int(wpm)})
+
+    def _set_pause(self, ms: int):
+        self._send("/config", {"pause_ms": int(ms)})
 
     def _set_volume(self, pct: int):
         if pct > 0:
@@ -325,6 +331,7 @@ class ControlWindow:
         self.toggle.set_sensitive(True)
         self.stop.set_sensitive(pending > 0 or bool(self._tokens))
         self.wpm.set(wpm)
+        self.pause.set(int(state.get("pause_ms") or 0))
         self.volume.set(round(volume * 100))
         voice = state.get("voice")
         if voice in self._voice_ids and time.monotonic() >= self._voice_hold_until:

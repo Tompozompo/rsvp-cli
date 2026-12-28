@@ -75,7 +75,13 @@ speechSynthesis + onboundary), kept for reference.
 
 - Voices are piper models in ~/.local/share/rsvp/voices (downloaded with
   `python3 -m piper.download_voices --download-dir ...`), with espeak as one
-  fallback. Piper's length_scale saturates near 0.3 (~430 wpm), so faster rates
-  time-stretch the PCM with librubberband and scale token times by the ratio.
+  fallback. Only a curated shortlist is offered (`_CURATED_VOICES` in
+  `rsvp/voice.py`): cori, lessac, ryan, alan. Piper's length_scale saturates
+  near 0.3 (~430 wpm), so faster rates time-stretch the PCM with librubberband
+  and scale token times by the ratio.
+- `pause_ms` (persisted, slider in the window, `POST /config`) inserts silence
+  after sentence end (`pause_ms`) and clause end (half that) in `with_pauses()`;
+  token times shift with the inserted samples so the display stays in sync.
+  The effective wpm is therefore slightly below the wpm slider.
 - The word timestamps assume espeak-ng reports `text_position` one byte past
   the word start (measured on 1.52); `align` tolerates both `start-1..end`.
