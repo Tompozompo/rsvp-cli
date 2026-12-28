@@ -52,13 +52,9 @@ def systemctl(action: str) -> None:
     subprocess.run(["systemctl", "--user", action, "rsvp-serve"], check=False, timeout=10)
 
 
-def _key_button(Gtk, letter: str, on_click):
-    """Button labelled with its shortcut letter, underlined to show the key."""
-    button = Gtk.Button()
-    label = Gtk.Label()
-    label.set_markup(f"<u>{letter}</u>")
-    button.set_child(label)
-    button.set_tooltip_text(f"key: {letter}")
+def _icon_button(Gtk, icon_name: str, tooltip: str, on_click):
+    button = Gtk.Button.new_from_icon_name(icon_name)
+    button.set_tooltip_text(tooltip)
     button.connect("clicked", lambda *_: on_click())
     return button
 
@@ -78,12 +74,16 @@ class Slider:
     after a local change, so the scale never snaps back mid-drag.
     """
 
-    def __init__(self, Gtk, name: str, lo: int, hi: int, step: int, on_change, suffix: str = ""):
+    def __init__(self, Gtk, name: str | None, lo: int, hi: int, step: int, on_change,
+                 suffix: str = "", trailing=None, icon_name: str | None = None):
         self._on_change = on_change
         self._syncing = False
         self._hold_until = 0.0
         self.box = Gtk.Box(spacing=8)
-        self.box.append(Gtk.Label(label=name))
+        if icon_name:
+            self.box.append(Gtk.Image.new_from_icon_name(icon_name))
+        elif name:
+            self.box.append(Gtk.Label(label=name))
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
         self.scale.set_hexpand(True)
         self.scale.set_draw_value(False)
@@ -93,6 +93,8 @@ class Slider:
         self.scale.connect("value-changed", self._changed)
         self.box.append(self.scale)
         self.box.append(self.value_label)
+        if trailing is not None:
+            self.box.append(trailing)
 
     @property
     def value(self) -> int:
@@ -175,25 +177,21 @@ class ControlWindow:
         box.append(self.progress)
 
         buttons = Gtk.Box(spacing=8)
-        self.toggle = Gtk.Button(label="Pause")
-        self.toggle.connect("clicked", lambda *_: self._toggle())
-        self.stop = Gtk.Button(label="Stop")
-        self.stop.connect("clicked", lambda *_: self._queue(self._post, "/stop"))
-        self.restart = Gtk.Button(label="Restart bridge")
-        self.restart.connect("clicked", lambda *_: self._queue(self._systemctl, "restart"))
-        for button in (self.toggle, self.stop, self.restart):
+        self.prev_sentence = _icon_button(Gtk, "media-skip-backward-symbolic", "Previous sentence (p)",
+                                          lambda: self._seek("prev"))
+        self.toggle = _icon_button(Gtk, "media-playback-pause-symbolic", "Pause (space)", self._toggle)
+        self.stop = _icon_button(Gtk, "media-playback-stop-symbolic", "Stop",
+                                 lambda: self._queue(self._post, "/stop"))
+        self.restart_utt = _icon_button(Gtk, "media-skip-forward-symbolic", "Restart utterance (r)",
+                                        self._restart_utterance)
+        self.next_sentence = _icon_button(Gtk, "media-seek-forward-symbolic", "Next sentence (n)",
+                                          lambda: self._seek("next"))
+        self.restart = _icon_button(Gtk, "view-refresh-symbolic", "Restart bridge", 
+                                    lambda: self._queue(self._systemctl, "restart"))
+        for button in (self.prev_sentence, self.toggle, self.stop, self.restart_utt,
+                       self.next_sentence, self.restart):
             buttons.append(button)
         box.append(buttons)
-
-        seek_row = Gtk.Box(spacing=8)
-        self.prev_sentence = _key_button(Gtk, "p", lambda: self._seek("prev"))
-        self.next_sentence = _key_button(Gtk, "n", lambda: self._seek("next"))
-        self.restart_utt = _key_button(Gtk, "r", self._restart_utterance)
-        self.mute = _key_button(Gtk, "m", self._toggle_mute)
-        for button in (self.prev_sentence, self.next_sentence, self.restart_utt, self.mute):
-            button.set_hexpand(True)
-            seek_row.append(button)
-        box.append(seek_row)
 
         key = Gtk.EventControllerKey()
         key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -202,7 +200,9 @@ class ControlWindow:
 
         self.wpm = Slider(Gtk, "WPM", WPM_MIN, WPM_MAX, 10, self._set_wpm)
         box.append(self.wpm.box)
-        self.volume = Slider(Gtk, "Volume", 0, 100, 5, self._set_volume, suffix="%")
+        self.mute = _icon_button(Gtk, "audio-volume-muted-symbolic", "Mute (m)", self._toggle_mute)
+        self.volume = Slider(Gtk, None, 0, 100, 5, self._set_volume, suffix="%",
+                             trailing=self.mute, icon_name="audio-volume-high-symbolic")
         box.append(self.volume.box)
 
         voice_row = Gtk.Box(spacing=8)
@@ -225,9 +225,11 @@ class ControlWindow:
     def _toggle_mute(self):
         if self._muted:
             self._muted = False
+            self.mute.set_icon_name("audio-volume-muted-symbolic")
             self._queue(self._send_config, {"volume": round(self._unmuted_volume, 2)})
         else:
             self._muted = True
+            self.mute.set_icon_name("audio-volume-high-symbolic")
             self._queue(self._send_config, {"volume": 0.0})
 
     def _restart_utterance(self):
@@ -359,7 +361,8 @@ class ControlWindow:
             self.status.set_text(f"idle · {wpm} wpm · {pending} queued")
         self._render_word(word)
         self.progress.set_fraction(min(1.0, elapsed / duration) if duration > 0 else 0.0)
-        self.toggle.set_label("Play" if self._paused else "Pause")
+        self.toggle.set_icon_name("media-playback-start-symbolic" if self._paused
+                                  else "media-playback-pause-symbolic")
         self.toggle.set_sensitive(True)
         self.stop.set_sensitive(pending > 0 or word is not None)
 
