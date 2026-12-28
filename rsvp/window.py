@@ -52,6 +52,17 @@ def systemctl(action: str) -> None:
     subprocess.run(["systemctl", "--user", action, "rsvp-serve"], check=False, timeout=10)
 
 
+def _key_button(Gtk, letter: str, on_click):
+    """Button labelled with its shortcut letter, underlined to show the key."""
+    button = Gtk.Button()
+    label = Gtk.Label()
+    label.set_markup(f"<u>{letter}</u>")
+    button.set_child(label)
+    button.set_tooltip_text(f"key: {letter}")
+    button.connect("clicked", lambda *_: on_click())
+    return button
+
+
 def _import_gtk():
     import gi
 
@@ -121,6 +132,8 @@ class ControlWindow:
         self._voice_hold_until = 0.0
         self._polling = False
         self._timer = 0
+        self._unmuted_volume = 1.0
+        self._muted = False
 
         self.window = Gtk.ApplicationWindow(application=app, title="RSVP Reader")
         self.window.set_default_size(460, 0)
@@ -173,14 +186,19 @@ class ControlWindow:
         box.append(buttons)
 
         seek_row = Gtk.Box(spacing=8)
-        self.prev_sentence = Gtk.Button(label="∥ Prev sentence")
-        self.prev_sentence.connect("clicked", lambda *_: self._seek("prev"))
-        self.next_sentence = Gtk.Button(label="Next sentence ∥")
-        self.next_sentence.connect("clicked", lambda *_: self._seek("next"))
-        for button in (self.prev_sentence, self.next_sentence):
+        self.prev_sentence = _key_button(Gtk, "p", lambda: self._seek("prev"))
+        self.next_sentence = _key_button(Gtk, "n", lambda: self._seek("next"))
+        self.restart_utt = _key_button(Gtk, "r", self._restart_utterance)
+        self.mute = _key_button(Gtk, "m", self._toggle_mute)
+        for button in (self.prev_sentence, self.next_sentence, self.restart_utt, self.mute):
             button.set_hexpand(True)
             seek_row.append(button)
         box.append(seek_row)
+
+        key = Gtk.EventControllerKey()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key)
+        self.window.add_controller(key)
 
         self.wpm = Slider(Gtk, "WPM", WPM_MIN, WPM_MAX, 10, self._set_wpm)
         box.append(self.wpm.box)
@@ -199,7 +217,34 @@ class ControlWindow:
         self._queue(self._send_config, {"wpm": int(wpm)})
 
     def _set_volume(self, pct: int):
+        if pct > 0:
+            self._unmuted_volume = pct / 100.0
+            self._muted = False
         self._queue(self._send_config, {"volume": round(pct / 100.0, 2)})
+
+    def _toggle_mute(self):
+        if self._muted:
+            self._muted = False
+            self._queue(self._send_config, {"volume": round(self._unmuted_volume, 2)})
+        else:
+            self._muted = True
+            self._queue(self._send_config, {"volume": 0.0})
+
+    def _restart_utterance(self):
+        self._queue(self._post_payload, "/seek", {"index": 0})
+
+    def _on_key(self, _controller, keyval, _keycode, _state):
+        from gi.repository import Gdk
+        name = Gdk.keyval_name(keyval) or ""
+        if name == "space":
+            self._toggle()
+            return True
+        action = {"p": self.prev_sentence, "n": self.next_sentence,
+                  "r": self.restart_utt, "m": self.mute}.get(name.lower())
+        if action is not None:
+            action.emit("clicked")
+            return True
+        return False
 
     def _toggle(self):
         self._queue(self._post, "/resume" if self._paused else "/pause")
