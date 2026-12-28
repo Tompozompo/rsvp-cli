@@ -1,5 +1,3 @@
-import json
-
 SERVER_INFO = {"name": "rsvp", "version": "0.1.0"}
 
 TOOLS = [{

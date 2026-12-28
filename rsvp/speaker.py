@@ -109,6 +109,7 @@ class Speaker:
     def snapshot(self) -> dict:
         """What is being spoken right now, plus the queue and config."""
         with self._lock:
+            playing = self._utt is not None
             return {
                 "pending": self._queue.qsize(),
                 "wpm": self._wpm,
@@ -116,7 +117,7 @@ class Speaker:
                 "paused": self.paused,
                 "volume": round(self._volume, 3),
                 "word": self._word,
-                "index": self._token_index if self._utt is not None else None,
+                "index": self._token_index if playing else None,
                 "tokens": self._tokens,
                 "elapsed_ms": round(self._elapsed_ms, 1),
                 "duration_ms": round(self._duration_ms, 1),
@@ -174,31 +175,26 @@ class Speaker:
         while not self._stop.is_set():
             utt = self._speech.prepare(text, wpm)
             if not utt.tokens or start_index >= len(utt.tokens):
-                self._finish_utterance()
-                return
+                break
             with self._lock:
                 self._utt = utt
                 self._seek_target = None
                 self._restart = False
             self._play_from(utt, start_index)
             with self._lock:
-                target = self._seek_target
-                restart = self._restart
-                self._seek_target = None
-                self._restart = False
+                target, restart = self._seek_target, self._restart
+                self._seek_target = self._restart = False
                 index = self._token_index
             if self._stop.is_set():
-                self._finish_utterance()
-                return
+                break
             if target is not None:
                 start_index = target
-                continue
-            if restart:
+            elif restart:
                 start_index = index
                 wpm = self._wpm
-                continue
-            self._finish_utterance()
-            return
+            else:
+                break
+        self._finish_utterance()
 
     def _finish_utterance(self) -> None:
         with self._lock:
@@ -216,9 +212,10 @@ class Speaker:
         times = [max(0.0, t - start_ms) for t in utt.times_ms[start_index:]]
         sub = Utterance(pcm, utt.sample_rate, tokens, times)
 
+        timeline = [[t.text, round(ms, 1)] for t, ms in zip(tokens, times)]
         event = {
             "id": uuid.uuid4().hex[:12],
-            "tokens": [[t.text, round(ms, 1)] for t, ms in zip(tokens, times)],
+            "tokens": timeline,
             "duration_ms": round(sub.duration_ms, 1),
             "sample_rate": sub.sample_rate,
             "wpm": self._wpm,
@@ -245,7 +242,7 @@ class Speaker:
             self._word = tokens[0].text
             self._elapsed_ms = 0.0
             self._duration_ms = sub.duration_ms
-            self._tokens = [[t.text, round(ms, 1)] for t, ms in zip(tokens, times)]
+            self._tokens = timeline
         self._abort.clear()
         self._view.begin(sub)
         try:

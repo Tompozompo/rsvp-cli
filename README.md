@@ -39,6 +39,12 @@ so an MCP client (Lumo desktop: add an HTTP server at
 - `rsvp/view.py` — binary-searches the playhead into the token list and redraws
   only when the token changes.
 
+The GTK window cannot poll fast enough to track the audio clock, so `GET /state`
+also carries the token timeline (`tokens: [[word, start_ms], ...]`) and the
+monotonic `stamp` of the snapshot. The window extrapolates elapsed time from
+`stamp` on a 16 ms tick and picks the word with `current_word()`, while the
+300 ms poll only resyncs; `DISPLAY_DELAY_MS` absorbs the player's small lead.
+
 ## Files
 
 | File | Role |
@@ -51,15 +57,16 @@ so an MCP client (Lumo desktop: add an HTTP server at
 | `rsvp/stretch.py` | `TimeStretch` — librubberband time-stretch so piper reaches 900 wpm with word times scaled by the same ratio |
 | `rsvp/player.py` | `Player.play(pcm, sample_rate, on_frame, stop_event)` |
 | `rsvp/view.py` | `TerminalView` — pivot word, progress bar |
-| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`, `pause`, `resume`, `clear`, `set_volume`, `snapshot`); emits utterance events |
+| `rsvp/speaker.py` | `Speaker` — text queue + worker (`say`, `run`, `stop`, `pause`, `resume`, `clear`, `set_volume`, `seek`, `snapshot`); emits utterance events |
 | `rsvp/tray.py` | `Tray` — StatusNotifierItem tray icon + dbusmenu for the bridge |
-| `rsvp/window.py` | `ControlWindow` — GTK4 control window (`BridgeClient`, `Slider`) |
-| `rsvp/server.py` | `make_handler`, `serve` — HTTP `GET /state`, `/voices`, `/events` (SSE), `POST /say`, `/config`, `/volume`, `/pause`, `/resume`, `/stop`, `/mcp` |
+| `rsvp/client.py` | `BridgeClient` — HTTP client + `systemctl` helper shared by tray and window |
+| `rsvp/window.py` | `ControlWindow` — GTK4 control window (`Slider`, `current_word`) |
+| `rsvp/server.py` | `Bridge` (routes), `make_handler`, `serve` — HTTP `GET /state`, `/voices`, `/events` (SSE), `POST /say`, `/config`, `/volume`, `/pause`, `/resume`, `/stop`, `/seek`, `/mcp` |
 | `rsvp/mcp.py` | `McpHandler`, `handle_jsonrpc` — `initialize`, `tools/list`, `tools/call` (`speak`) |
 | `rsvp/lumo.py` | `AtspiSource`, `latest_reply` — reads the Lumo desktop transcript via AT-SPI |
 | `rsvp/watcher.py` | `LumoWatcher` — polls the transcript, speaks each finished reply once |
 | `rsvp/__main__.py` | CLI entry |
-| `tests/` | pytest: text, align, speech, view, server |
+| `tests/` | pytest: text, align, speech, voice, speaker, player, server, mcp, lumo, window |
 
 `live-rsvp.html.bak` is the old deployed browser page (audio via
 speechSynthesis + onboundary), kept for reference.

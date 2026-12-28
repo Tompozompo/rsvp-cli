@@ -27,61 +27,61 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_args(argv)
+def _load_voice(voice_id: str | None) -> Speech:
+    """Speech for a voice id; a missing/broken model falls back to espeak."""
+    if not voice_id:
+        return Speech()
+    try:
+        return Speech(voice=make_voice(voice_id))
+    except (ValueError, OSError):
+        return Speech()
 
-    if args.list_voices:
-        for v in available_voices():
-            print(f"{v['id']}\t{v['label']}")
-        return 0
 
-    if args.serve:
-        hub = EventHub()
-        saved = Settings().load()
-        voice_id = args.voice or saved.get("voice")
-        if voice_id:
-            try:
-                speech = Speech(voice=make_voice(voice_id))
-            except (ValueError, OSError):
-                speech = Speech()
-        else:
-            speech = Speech()
-        speaker = Speaker(speech=speech, wpm=saved.get("wpm") or args.wpm, on_event=hub.publish)
-        speaker.set_volume(saved.get("volume", 1.0))
-        threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
-                         daemon=True).start()
-        if args.watch_lumo:
-            from .watcher import LumoWatcher
-            watcher = LumoWatcher(speaker.say)
-            threading.Thread(target=watcher.run, daemon=True).start()
-        print(f"rsvp listening on http://127.0.0.1:{args.port}/say", file=sys.stderr)
-        try:
-            speaker.run(forever=True)
-        except KeyboardInterrupt:
-            speaker.stop()
-        return 0
+def _serve(args) -> int:
+    hub = EventHub()
+    saved = Settings().load()
+    speaker = Speaker(speech=_load_voice(args.voice or saved.get("voice")),
+                      wpm=saved.get("wpm") or args.wpm, on_event=hub.publish)
+    speaker.set_volume(saved.get("volume", 1.0))
+    threading.Thread(target=serve, args=(speaker, "127.0.0.1", args.port, hub),
+                     daemon=True).start()
+    if args.watch_lumo:
+        from .watcher import LumoWatcher
+        threading.Thread(target=LumoWatcher(speaker.say).run, daemon=True).start()
+    print(f"rsvp listening on http://127.0.0.1:{args.port}/say", file=sys.stderr)
+    try:
+        speaker.run(forever=True)
+    except KeyboardInterrupt:
+        speaker.stop()
+    return 0
 
+
+def _read_terminal(args) -> int:
     text = " ".join(args.text) if args.text else sys.stdin.read()
     if not text.strip():
         print("no text", file=sys.stderr)
         return 2
-
-    utt = Speech(voice=make_voice(args.voice)).prepare(text, wpm=args.wpm) if args.voice \
-        else Speech().prepare(text, wpm=args.wpm)
+    utt = _load_voice(args.voice).prepare(text, wpm=args.wpm)
     view = TerminalView()
     view.begin(utt)
-
-    stop = threading.Event()
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
-
     if args.no_sound:
         view.frame(utt.duration_ms)
         view.end()
         return 0
-
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
     Player().play(utt.pcm, utt.sample_rate, view.frame, stop)
     view.end()
     return 0
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.list_voices:
+        for v in available_voices():
+            print(f"{v['id']}\t{v['label']}")
+        return 0
+    return _serve(args) if args.serve else _read_terminal(args)
 
 
 if __name__ == "__main__":

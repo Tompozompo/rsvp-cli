@@ -1,10 +1,7 @@
 """StatusNotifierItem tray icon for the rsvp bridge (GNOME AppIndicator host)."""
-import json
 import subprocess
 import sys
 import threading
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import dbus
@@ -12,9 +9,10 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
-BRIDGE = "http://127.0.0.1:8766"
+from .client import BridgeClient, systemctl
+
+BRIDGE = BridgeClient()
 POLL_MS = 1000
-POLL_SECONDS = POLL_MS / 1000.0
 
 SNI_PATH = "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
@@ -35,16 +33,6 @@ ITEM_ID_QUIT = 6
 REPO_DIR = Path(__file__).resolve().parent.parent
 
 
-def _request(method: str, path: str, timeout: float = 1.5) -> dict | None:
-    req = urllib.request.Request(BRIDGE + path, method=method,
-                                 data=b"" if method == "POST" else None)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read())
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return None
-
-
 class BridgeState:
     """Polls GET /state and derives the tray presentation."""
 
@@ -55,12 +43,15 @@ class BridgeState:
         self.wpm = 300
 
     def poll(self) -> None:
-        data = _request("GET", "/state")
-        reachable = bool(data and data.get("ok"))
-        paused = bool(data.get("paused")) if reachable else False
-        pending = int(data.get("pending") or 0) if reachable else 0
-        wpm = int(data.get("wpm") or 300) if reachable else 300
-        self.reachable, self.paused, self.pending, self.wpm = reachable, paused, pending, wpm
+        data = BRIDGE.state()
+        self.reachable = bool(data and data.get("ok"))
+        self.paused = bool(data.get("paused")) if self.reachable else False
+        self.pending = int(data.get("pending") or 0) if self.reachable else 0
+        self.wpm = int(data.get("wpm") or 300) if self.reachable else 300
+
+    @property
+    def key(self) -> tuple:
+        return (self.reachable, self.paused, self.pending, self.wpm)
 
     @property
     def icon(self) -> str:
@@ -142,7 +133,7 @@ class TrayMenu(dbus.service.Object):
     @dbus.service.method("com.canonical.dbusmenu", in_signature="aias", out_signature="a(ia{sv})",
                          sender_keyword="sender")
     def GetGroupProperties(self, item_ids, property_names, sender=None):
-        ids = [int(i) for i in item_ids] or self._all_ids()
+        ids = [int(i) for i in item_ids] or [0] + self._children(0)
         return dbus.Array([(dbus.Int32(i), dbus.Dictionary(self._properties(i), signature="sv"))
                            for i in ids], signature="(ia{sv})")
 
@@ -169,9 +160,6 @@ class TrayMenu(dbus.service.Object):
     @dbus.service.signal("com.canonical.dbusmenu", signature="u")
     def LayoutUpdated(self, revision):
         pass
-
-    def _all_ids(self) -> list[int]:
-        return [0] + self._children(0)
 
     def refresh(self) -> None:
         self.LayoutUpdated(dbus.UInt32(self._tray.revision))
@@ -252,10 +240,9 @@ class Tray:
         watcher.RegisterStatusNotifierItem(BUS_NAME, dbus_interface=WATCHER[0])
 
     def poll(self) -> bool:
-        before = (self.state.reachable, self.state.paused, self.state.pending, self.state.wpm)
+        before = self.state.key
         self.state.poll()
-        after = (self.state.reachable, self.state.paused, self.state.pending, self.state.wpm)
-        if after != before:
+        if self.state.key != before:
             self.revision += 1
             self.menu.refresh()
             self.item.refresh()
@@ -277,7 +264,10 @@ class Tray:
             self._systemctl("stop")
 
     def _post(self, path: str) -> None:
-        threading.Thread(target=lambda: (_request("POST", path), self.poll()), daemon=True).start()
+        def send():
+            BRIDGE.post(path)
+            self.poll()
+        threading.Thread(target=send, daemon=True).start()
 
     @staticmethod
     def _open_window() -> None:
@@ -290,8 +280,7 @@ class Tray:
 
         def run():
             try:
-                subprocess.run(["systemctl", "--user", action, "rsvp-serve"],
-                               check=False, timeout=10)
+                systemctl(action)
             finally:
                 self._busy = False
             GLib.timeout_add(500, self._poll_once)

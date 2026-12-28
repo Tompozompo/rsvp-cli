@@ -37,32 +37,48 @@ class Player:
         while position < len(pcm) and not stop_event.is_set():
             if not self._wait_until_playing(pause, stop_event):
                 return
-            audible_offset_ms = position / sample_rate * 1000.0
-            remaining_ms = len(pcm) / sample_rate * 1000.0 - audible_offset_ms
-            with sd.OutputStream(samplerate=sample_rate, channels=1, dtype="int16") as stream:
-                start = time.monotonic() + float(stream.latency)
-                if not started:
-                    started = True
-                    if on_start:
-                        on_start(time.time() + (start - time.monotonic()))
-                written = position
-                while written < len(pcm) and not stop_event.is_set():
-                    if pause is not None and not pause.is_set():
-                        break
-                    end = min(len(pcm), written + block)
-                    piece = _apply_gain(pcm[written:end], None if gain is None else float(gain()))
-                    stream.write(piece.reshape(-1, 1))
-                    written = end
-                    played = audible_offset_ms + max(0.0, (time.monotonic() - start) * 1000.0)
-                    on_frame(min(played, audible_offset_ms + remaining_ms))
-                if stop_event.is_set():
-                    return
-                if written >= len(pcm):
-                    self._finish(start, remaining_ms, audible_offset_ms, on_frame, stop_event)
-                    return
-                position = self._audible_sample(start, sample_rate, remaining_ms, audible_offset_ms, block)
+            position = self._run(pcm, sample_rate, block, position, gain, pause, stop_event,
+                                 on_frame, on_start if not started else None)
+            started = True
 
-    def _wait_until_playing(self, pause, stop_event) -> bool:
+    def _run(self, pcm, sample_rate, block, position, gain, pause, stop_event, on_frame, on_start):
+        """Play from `position` until the buffer ends, pause clears, or stop fires.
+
+        Returns the sample position to resume from.
+        """
+        offset_ms = position / sample_rate * 1000.0
+        total_ms = len(pcm) / sample_rate * 1000.0
+        with sd.OutputStream(samplerate=sample_rate, channels=1, dtype="int16") as stream:
+            start = time.monotonic() + float(stream.latency)
+            if on_start:
+                on_start(time.time() + float(stream.latency))
+            written = position
+            while written < len(pcm) and not stop_event.is_set():
+                if pause is not None and not pause.is_set():
+                    break
+                end = min(len(pcm), written + block)
+                piece = _apply_gain(pcm[written:end], None if gain is None else float(gain()))
+                stream.write(piece.reshape(-1, 1))
+                written = end
+                on_frame(min(offset_ms + _elapsed(start) * 1000.0, total_ms))
+            if stop_event.is_set():
+                return written
+            if written >= len(pcm):
+                self._finish(start, offset_ms, total_ms, on_frame, stop_event)
+                return written
+            samples = (offset_ms + _elapsed(start) * 1000.0) / 1000.0 * sample_rate
+            return max(0, (int(samples) // block) * block)
+
+    @staticmethod
+    def _finish(start: float, offset_ms: float, total_ms: float, on_frame, stop_event):
+        while not stop_event.is_set() and time.monotonic() < start + (total_ms - offset_ms) / 1000.0:
+            on_frame(min(offset_ms + _elapsed(start) * 1000.0, total_ms))
+            time.sleep(0.01)
+        if not stop_event.is_set():
+            on_frame(total_ms)
+
+    @staticmethod
+    def _wait_until_playing(pause, stop_event) -> bool:
         if pause is None:
             return not stop_event.is_set()
         while not pause.wait(0.05):
@@ -70,20 +86,9 @@ class Player:
                 return False
         return not stop_event.is_set()
 
-    def _audible_sample(self, start: float, sample_rate: int, remaining_ms: float,
-                        audible_offset_ms: float, block: int) -> int:
-        played_ms = min(max(0.0, (time.monotonic() - start) * 1000.0), remaining_ms)
-        samples = (audible_offset_ms + played_ms) / 1000.0 * sample_rate
-        return max(0, (int(samples) // block) * block)
 
-    def _finish(self, start: float, remaining_ms: float, audible_offset_ms: float,
-                on_frame, stop_event: threading.Event) -> None:
-        while not stop_event.is_set() and time.monotonic() < start + remaining_ms / 1000.0:
-            played = audible_offset_ms + max(0.0, (time.monotonic() - start) * 1000.0)
-            on_frame(min(played, audible_offset_ms + remaining_ms))
-            time.sleep(0.01)
-        if not stop_event.is_set():
-            on_frame(audible_offset_ms + remaining_ms)
+def _elapsed(start: float) -> float:
+    return max(0.0, time.monotonic() - start)
 
 
 def _apply_gain(piece: np.ndarray, gain: float | None) -> np.ndarray:
