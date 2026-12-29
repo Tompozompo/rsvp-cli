@@ -154,3 +154,58 @@ def test_wpm_setter_ignores_same_value():
     spk, _, _ = _speaker([])
     spk.wpm = 300
     assert spk.wpm == 300
+
+
+def test_seek_landing_during_synthesis_is_honored():
+    """A seek that arrives while prepare() runs must not be lost or loop forever."""
+    speech = FakeSpeech()
+    player = ScriptedPlayer([0, 150, 350, 450])
+    spk = Speaker(speech=speech, player=player, view=FakeView())
+    original = speech.prepare
+    seeks = {"done": False}
+
+    def prepare(text, wpm=300, pause_ms=0.0):
+        if len(speech.prepared) >= 1 and not seeks["done"]:
+            seeks["done"] = True
+            assert spk.seek(direction="next")
+        return original(text, wpm, pause_ms)
+
+    speech.prepare = prepare
+    spk.say("One two. Three four.")
+    player.script = [0, 150, lambda: setattr(spk, "wpm", 400), 350, 450]
+    spk.run(forever=False)
+    assert seeks["done"]
+    assert len(player.calls) == 2
+    assert player.calls[1]["samples"] == len(_utterance("One two. Three four.").pcm) - 200 * 16
+
+
+def test_set_voice_loads_in_background_and_restarts(monkeypatch):
+    import threading
+
+    loaded = threading.Event()
+    voice = type("V", (), {"id": "fake:other"})()
+
+    def fake_make_voice(voice_id):
+        loaded.set()
+        return voice
+
+    monkeypatch.setattr("rsvp.speaker.make_voice", fake_make_voice)
+    speech = FakeSpeech()
+    used = []
+    speech.use_voice = used.append
+    player = ScriptedPlayer([])
+    spk = Speaker(speech=speech, player=player, view=FakeView())
+    fired = {"done": False}
+
+    def switch():
+        if fired["done"]:
+            return
+        fired["done"] = True
+        spk.set_voice("fake:other")
+        loaded.wait(2)
+
+    spk.say("One two. Three four.")
+    player.script = [0, 150, switch, 350, 450]
+    spk.run(forever=False)
+    assert used == [voice]
+    assert len(player.calls) == 2

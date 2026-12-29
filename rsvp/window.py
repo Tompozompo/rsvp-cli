@@ -106,6 +106,10 @@ class ControlWindow:
         self._duration = 0.0
         self._elapsed_base = 0.0
         self._stamp = 0.0
+        self._playing = False
+        self._loading = None
+        self._synthesizing = False
+        self._busy = False
         self._unmuted_volume = 1.0
         self._muted = False
 
@@ -129,9 +133,23 @@ class ControlWindow:
         self.window.add_controller(key)
 
     def _build_status(self, box):
+        row = self._Gtk.Box(spacing=8)
+        self.spinner = self._Gtk.Spinner()
+        self.spinner.set_size_request(16, 16)
+        row.append(self.spinner)
         self.status = self._Gtk.Label(label="not connected", xalign=0)
         self.status.add_css_class("dim-label")
-        box.append(self.status)
+        row.append(self.status)
+        box.append(row)
+
+    def _set_busy(self, busy: bool) -> None:
+        if busy == self._busy:
+            return
+        self._busy = busy
+        if busy:
+            self.spinner.start()
+        else:
+            self.spinner.stop()
 
     def _build_word(self, box):
         Gtk = self._Gtk
@@ -294,6 +312,7 @@ class ControlWindow:
             return
         self._reachable = online
         if not online:
+            self._set_busy(False)
             self.status.set_text("bridge not running")
             self._render_word(None)
             self.progress.set_fraction(0.0)
@@ -318,9 +337,18 @@ class ControlWindow:
         self._duration = float(state.get("duration_ms") or 0.0)
         self._elapsed_base = float(state.get("elapsed_ms") or 0.0)
         self._stamp = float(state.get("stamp") or time.monotonic())
+        self._playing = bool(state.get("playing"))
+        self._loading = state.get("loading")
+        self._synthesizing = bool(state.get("synthesizing"))
+        busy = bool(self._loading) or self._synthesizing
+        self._set_busy(busy)
 
-        if self._paused:
+        if self._loading:
+            self.status.set_text(f"loading voice · {pending} queued")
+        elif self._paused:
             self.status.set_text(f"paused · {wpm} wpm · {pending} queued")
+        elif self._synthesizing:
+            self.status.set_text(f"preparing · {wpm} wpm · {pending} queued")
         elif self._tokens:
             self.status.set_text(f"speaking · {wpm} wpm · {pending} queued")
         else:
@@ -348,10 +376,10 @@ class ControlWindow:
             self.progress.set_fraction(0.0)
             return True
         elapsed = self._elapsed_base
-        if not self._paused:
+        if self._playing and not self._paused:
             elapsed += (time.monotonic() - self._stamp) * 1000.0
         elapsed += DISPLAY_DELAY_MS
-        if self._duration > 0 and elapsed >= self._duration:
+        if self._playing and self._duration > 0 and elapsed >= self._duration:
             self._render_word(None)
             self.progress.set_fraction(1.0)
             return True

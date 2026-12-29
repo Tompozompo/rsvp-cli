@@ -46,6 +46,10 @@ class Speaker:
         self._tokens: list[list] | None = None
         self._seek_target: int | None = None
         self._restart = False
+        self._voice_seq = 0
+        self._loading: str | None = None
+        self._playing = False
+        self._synthesizing = False
 
     def say(self, text: str, wpm: int | None = None, voice: str | None = None) -> None:
         self._queue.put((text, wpm, voice))
@@ -75,8 +79,31 @@ class Speaker:
         return self._speech.voice.id
 
     def set_voice(self, voice_id: str) -> None:
-        self._speech.use_voice(make_voice(voice_id))
-        self._request_restart()
+        """Load a voice in the background, then switch to it and re-synth from the current word."""
+        with self._lock:
+            self._loading = voice_id
+            self._voice_seq += 1
+            seq = self._voice_seq
+        threading.Thread(target=self._load_voice, args=(voice_id, seq), daemon=True).start()
+
+    def _load_voice(self, voice_id: str, seq: int) -> None:
+        voice = None
+        try:
+            voice = make_voice(voice_id)
+        except (ValueError, OSError):
+            pass
+        with self._lock:
+            if seq != self._voice_seq:
+                return                      # superseded by a newer pick
+            self._loading = None
+            if voice is None:
+                return
+            self._speech.use_voice(voice)
+            restart = self._utt is not None
+            if restart:
+                self._restart = True
+        if restart:
+            self._abort.set()
 
     def _request_restart(self) -> None:
         with self._lock:
@@ -126,6 +153,9 @@ class Speaker:
                 "paused": self.paused,
                 "volume": round(self._volume, 3),
                 "pause_ms": round(self._pause_ms, 1),
+                "loading": self._loading,
+                "playing": self._playing,
+                "synthesizing": self._synthesizing,
                 "word": self._word,
                 "index": self._token_index if playing else None,
                 "tokens": self._tokens,
@@ -183,28 +213,44 @@ class Speaker:
             self._speech.use_voice(make_voice(voice))
         start_index = 0
         while not self._stop.is_set():
-            utt = self._speech.prepare(text, wpm, self._pause_ms)
-            if not utt.tokens or start_index >= len(utt.tokens):
-                break
             with self._lock:
-                self._utt = utt
-                self._seek_target = None
-                self._restart = False
-            self._play_from(utt, start_index)
+                self._synthesizing = True
+            try:
+                utt = self._speech.prepare(text, wpm, self._pause_ms)
+            finally:
+                with self._lock:
+                    self._synthesizing = False
             with self._lock:
-                target, restart = self._seek_target, self._restart
-                self._seek_target = self._restart = False
+                target, restart = self._take_requests()
                 index = self._token_index
+            if target is None and not restart:
+                if not utt.tokens or start_index >= len(utt.tokens):
+                    break
+                with self._lock:
+                    self._utt = utt
+                self._play_from(utt, start_index)
+                with self._lock:
+                    target, restart = self._take_requests()
+                    index = self._token_index
             if self._stop.is_set():
                 break
             if target is not None:
+                if target >= len(utt.tokens):
+                    break
                 start_index = target
             elif restart:
-                start_index = index
+                start_index = min(index, len(utt.tokens) - 1)
                 wpm = self._wpm
             else:
                 break
         self._finish_utterance()
+
+    def _take_requests(self) -> tuple[int | None, bool]:
+        """Clear and return the pending seek target and restart flag (call under lock)."""
+        target, restart = self._seek_target, self._restart
+        self._seek_target = None
+        self._restart = False
+        return target, restart
 
     def _finish_utterance(self) -> None:
         with self._lock:
@@ -255,8 +301,12 @@ class Speaker:
             self._tokens = timeline
         self._abort.clear()
         self._view.begin(sub)
+        with self._lock:
+            self._playing = True
         try:
             self._player.play(sub.pcm, sub.sample_rate, on_frame, self._abort,
                               on_start=on_start, pause=self._pause, gain=lambda: self._volume)
         finally:
+            with self._lock:
+                self._playing = False
             self._view.end()
