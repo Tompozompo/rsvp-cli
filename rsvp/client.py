@@ -1,7 +1,7 @@
 """HTTP client + systemd helper shared by the tray and the control window."""
+import http.client
 import json
 import subprocess
-import urllib.error
 import urllib.request
 
 DEFAULT_BRIDGE = "http://127.0.0.1:8766"
@@ -28,7 +28,7 @@ class BridgeClient:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read())
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (OSError, http.client.HTTPException, ValueError):
             return None
 
     def state(self) -> dict | None:
