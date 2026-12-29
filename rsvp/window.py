@@ -436,7 +436,7 @@ def _install_css():
 
 
 def main(_argv=None) -> int:
-    Gtk, _ = _import_gtk()
+    Gtk, _, _ = _import_gtk()
     app = Gtk.Application(application_id="com.tompamon.rsvp.control")
     _install_css()
     app.connect("activate", lambda a: ControlWindow(a).present())
