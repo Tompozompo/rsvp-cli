@@ -154,18 +154,16 @@ class ControlWindow:
     def _build_word(self, box):
         Gtk = self._Gtk
         row = Gtk.Box(spacing=0)
-        row.set_hexpand(True)
+        row.set_halign(Gtk.Align.CENTER)
         row.set_margin_top(8)
         row.set_margin_bottom(8)
         self._left = Gtk.Label(label="", xalign=1.0)
-        self._left.set_hexpand(True)
-        self._left.set_max_width_chars(SIDE_CHARS)
+        self._left.set_width_chars(SIDE_CHARS)
         self._left.set_ellipsize(3)
         self._pivot = Gtk.Label(label="", xalign=0.5)
         self._pivot.set_width_chars(1)
         self._right = Gtk.Label(label="", xalign=0.0)
-        self._right.set_hexpand(True)
-        self._right.set_max_width_chars(SIDE_CHARS)
+        self._right.set_width_chars(SIDE_CHARS)
         self._right.set_ellipsize(3)
         for label in (self._left, self._pivot, self._right):
             label.add_css_class("title-1")
