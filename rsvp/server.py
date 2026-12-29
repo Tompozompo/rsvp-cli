@@ -11,7 +11,6 @@ from .speaker import Speaker
 from .voice import available_voices
 
 WPM_RANGE = (60, 1200)
-DEFAULT_ORIGINS = {"https://tompamon.com", "http://localhost:8765", "http://127.0.0.1:8765"}
 
 
 class EventHub:
@@ -50,10 +49,9 @@ class EventHub:
 class Bridge:
     """Routes bridge commands; shared by the HTTP handler's POST endpoints."""
 
-    def __init__(self, speaker: Speaker, settings: Settings, hub: EventHub):
+    def __init__(self, speaker: Speaker, settings: Settings):
         self.speaker = speaker
         self.settings = settings
-        self.hub = hub
         self.mcp = McpHandler(speaker)
 
     def say(self, text: str) -> dict:
@@ -128,21 +126,13 @@ class BadRequest(Exception):
 
 
 def make_handler(speaker: Speaker, hub: EventHub | None = None,
-                 allowed_origins: set[str] | None = None,
                  settings: Settings | None = None):
     hub = hub or EventHub()
     settings = settings if settings is not None else Settings()
-    bridge = Bridge(speaker, settings, hub)
-    allowed_origins = allowed_origins or DEFAULT_ORIGINS
+    bridge = Bridge(speaker, settings)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-
-        def do_OPTIONS(self):
-            self.send_response(204)
-            self._headers()
-            self.send_header("Content-Length", "0")
-            self.end_headers()
 
         def do_GET(self):
             path = self.path.split("?")[0]
@@ -187,7 +177,6 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
 
         def _events(self):
             self.send_response(200)
-            self._headers()
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
@@ -233,25 +222,14 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
             responses = bridge.mcp_rpc(payload)
             if responses is None:
                 self.send_response(202)
-                self._headers()
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             self._json(responses[0] if len(responses) == 1 else responses)
 
-        def _headers(self):
-            origin = self.headers.get("Origin")
-            allowed = origin if origin and (origin in allowed_origins or "*" in allowed_origins) else None
-            self.send_header("Access-Control-Allow-Origin", allowed or "*")
-            if allowed:
-                self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-
         def _json(self, payload: dict):
             body = json.dumps(payload).encode()
             self.send_response(200)
-            self._headers()
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -264,6 +242,6 @@ def make_handler(speaker: Speaker, hub: EventHub | None = None,
 
 
 def serve(speaker: Speaker, host: str = "127.0.0.1", port: int = 8766,
-          hub: EventHub | None = None, allowed_origins: set[str] | None = None) -> None:
-    server = ThreadingHTTPServer((host, port), make_handler(speaker, hub, allowed_origins))
+          hub: EventHub | None = None) -> None:
+    server = ThreadingHTTPServer((host, port), make_handler(speaker, hub))
     server.serve_forever()

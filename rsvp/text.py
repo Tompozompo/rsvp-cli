@@ -23,15 +23,12 @@ def tokenize(text: str) -> list[Token]:
     ]
 
 
+_PIVOT_BY_LENGTH = ((2, 0), (5, 1), (9, 2), (13, 3))
+
+
 def pivot_index(word: str) -> int:
     """ORP (optimal recognition point) letter index, Spritz length table."""
-    n = len(word)
-    if n <= 2:
-        return 0
-    if n <= 5:
-        return 1
-    if n <= 9:
-        return 2
-    if n <= 13:
-        return 3
+    for limit, index in _PIVOT_BY_LENGTH:
+        if len(word) <= limit:
+            return index
     return 4

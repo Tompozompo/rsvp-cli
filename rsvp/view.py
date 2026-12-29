@@ -14,7 +14,6 @@ class TerminalView:
     def __init__(self, stream=sys.stdout, width: int = 40):
         self._stream = stream
         self._width = width
-        self._utf = None
         self._last = -1
 
     def begin(self, utt: Utterance):

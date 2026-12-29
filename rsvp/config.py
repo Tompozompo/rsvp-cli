@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".local" / "share" / "rsvp" / "config.json"
+KEYS = ("wpm", "voice", "volume", "pause_ms")
 
 
 class Settings:
@@ -11,12 +12,10 @@ class Settings:
     def __init__(self, path: Path = CONFIG_PATH):
         self.path = path
 
-    KEYS = ("wpm", "voice", "volume", "pause_ms")
-
     def update(self, values: dict) -> dict:
         """Merge known keys into the saved config and persist."""
         data = self.load()
-        data.update({k: v for k, v in values.items() if k in self.KEYS and v is not None})
+        data.update({k: v for k, v in values.items() if k in KEYS and v is not None})
         self.save(data)
         return data
 

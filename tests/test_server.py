@@ -89,23 +89,6 @@ def test_get_reports_state(server):
         assert json.loads(resp.read())["wpm"] == 300
 
 
-def test_cors_allows_site_origin(server):
-    base, _, _ = server
-    req = urllib.request.Request(base + "/say", data=b"hi", method="POST",
-                                 headers={"Origin": "https://tompamon.com"})
-    with urllib.request.urlopen(req) as resp:
-        assert resp.headers["Access-Control-Allow-Origin"] == "https://tompamon.com"
-
-
-def test_options_preflight(server):
-    base, _, _ = server
-    req = urllib.request.Request(base + "/say", method="OPTIONS",
-                                 headers={"Origin": "https://tompamon.com"})
-    with urllib.request.urlopen(req) as resp:
-        assert resp.status == 204
-        assert "Access-Control-Allow-Methods" in resp.headers
-
-
 def test_event_hub_fanout():
     hub = EventHub()
     a, b = hub.subscribe(), hub.subscribe()

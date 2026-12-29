@@ -1,4 +1,5 @@
 import sys
+import time
 
 from .lumo import AtspiSource, latest_reply
 
@@ -22,8 +23,6 @@ class LumoWatcher:
         self._stop = False
 
     def poll_once(self, now: float | None = None) -> str | None:
-        import time
-
         now = time.monotonic() if now is None else now
         entries = self._source.entries()
         reply = latest_reply(entries) if entries else None
@@ -48,8 +47,6 @@ class LumoWatcher:
         self._stop = True
 
     def run(self, forever: bool = True) -> None:
-        import time
-
         while not self._stop:
             self.poll_once()
             if not forever:

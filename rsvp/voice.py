@@ -59,9 +59,9 @@ class PiperVoice(Voice):
     engine = "piper"
 
     def __init__(self, model_path: Path, stretcher: TimeStretch | None = None):
-        from piper import PiperVoice as _PiperVoice
+        from piper import PiperVoice
 
-        self._model = _PiperVoice.load(model_path, include_alignments=True)
+        self._model = PiperVoice.load(model_path, include_alignments=True)
         self._name = model_path.stem
         self.id = f"piper:{self._name}"
         self.label = _piper_label(self._name)

@@ -68,9 +68,6 @@ monotonic `stamp` of the snapshot. The window extrapolates elapsed time from
 | `rsvp/__main__.py` | CLI entry |
 | `tests/` | pytest: text, align, speech, voice, speaker, player, server, mcp, lumo, window |
 
-`live-rsvp.html.bak` is the old deployed browser page (audio via
-speechSynthesis + onboundary), kept for reference.
-
 ## Notes
 
 - Voices are piper models in ~/.local/share/rsvp/voices (downloaded with

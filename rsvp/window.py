@@ -28,8 +28,9 @@ def _import_gtk():
     import gi
 
     gi.require_version("Gtk", "4.0")
-    from gi.repository import GLib, Gtk
-    return Gtk, GLib
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk
+    return Gtk, GLib, Gdk
 
 
 class Slider:
@@ -44,7 +45,7 @@ class Slider:
         self._on_change = on_change
         self._syncing = False
         self._hold_until = 0.0
-        self.suffix = suffix
+        self._suffix = suffix
         self.box = Gtk.Box(spacing=8)
         if icon_name:
             self.box.append(Gtk.Image.new_from_icon_name(icon_name))
@@ -84,16 +85,17 @@ class Slider:
             self._syncing = False
 
     def _show(self, value: int) -> None:
-        self.value_label.set_text(f"{value}{self.suffix}")
+        self.value_label.set_text(f"{value}{self._suffix}")
 
 
 class ControlWindow:
     """Polls the bridge and reflects state; controls push commands back to it."""
 
     def __init__(self, app, client: BridgeClient | None = None):
-        Gtk, GLib = _import_gtk()
+        Gtk, GLib, Gdk = _import_gtk()
         self._Gtk = Gtk
         self._GLib = GLib
+        self._Gdk = Gdk
         self.client = client or BridgeClient()
         self._paused = False
         self._reachable = False
@@ -133,11 +135,12 @@ class ControlWindow:
         self.window.add_controller(key)
 
     def _build_status(self, box):
-        row = self._Gtk.Box(spacing=8)
-        self.spinner = self._Gtk.Spinner()
+        Gtk = self._Gtk
+        row = Gtk.Box(spacing=8)
+        self.spinner = Gtk.Spinner()
         self.spinner.set_size_request(16, 16)
         row.append(self.spinner)
-        self.status = self._Gtk.Label(label="not connected", xalign=0)
+        self.status = Gtk.Label(label="not connected", xalign=0)
         self.status.add_css_class("dim-label")
         row.append(self.status)
         box.append(row)
@@ -225,11 +228,10 @@ class ControlWindow:
         self._send("/seek", {"direction": direction})
 
     def _send(self, path: str, payload: dict | None = None):
-        self._queue(self._send_sync, path, payload)
-
-    def _send_sync(self, path: str, payload: dict | None):
-        self.client.post(path, payload)
-        self._refresh()
+        def post():
+            self.client.post(path, payload)
+            self._refresh()
+        self._queue(post)
 
     def _set_wpm(self, wpm: int):
         self._send("/config", {"wpm": int(wpm)})
@@ -258,16 +260,18 @@ class ControlWindow:
             self._send("/config", {"voice": self._voice_ids[idx]})
 
     def _on_key(self, _controller, keyval, _keycode, _state):
-        from gi.repository import Gdk
-        name = Gdk.keyval_name(keyval) or ""
-        if name == "space":
-            self._toggle()
-            return True
-        action = {"p": self.prev_sentence, "n": self.next_sentence,
-                  "r": self.restart_utt, "m": self.mute}.get(name.lower())
+        name = self._Gdk.keyval_name(keyval) or ""
+        actions = {
+            "space": self._toggle,
+            "p": lambda: self._seek("prev"),
+            "n": lambda: self._seek("next"),
+            "r": lambda: self._send("/seek", {"index": 0}),
+            "m": self._toggle_mute,
+        }
+        action = actions.get(name.lower())
         if action is None:
             return False
-        action.emit("clicked")
+        action()
         return True
 
     def _queue(self, fn, *args):
@@ -330,7 +334,6 @@ class ControlWindow:
         self._paused = bool(state.get("paused"))
         pending = int(state.get("pending") or 0)
         wpm = int(state.get("wpm") or 300)
-        volume = float(state.get("volume") if state.get("volume") is not None else 1.0)
         self._tokens = state.get("tokens")
         self._duration = float(state.get("duration_ms") or 0.0)
         self._elapsed_base = float(state.get("elapsed_ms") or 0.0)
@@ -338,19 +341,8 @@ class ControlWindow:
         self._playing = bool(state.get("playing"))
         self._loading = state.get("loading")
         self._synthesizing = bool(state.get("synthesizing"))
-        busy = bool(self._loading) or self._synthesizing
-        self._set_busy(busy)
-
-        if self._loading:
-            self.status.set_text(f"loading voice · {pending} queued")
-        elif self._paused:
-            self.status.set_text(f"paused · {wpm} wpm · {pending} queued")
-        elif self._synthesizing:
-            self.status.set_text(f"preparing · {wpm} wpm · {pending} queued")
-        elif self._tokens:
-            self.status.set_text(f"speaking · {wpm} wpm · {pending} queued")
-        else:
-            self.status.set_text(f"idle · {wpm} wpm · {pending} queued")
+        self._set_busy(bool(self._loading) or self._synthesizing)
+        self.status.set_text(self._status_text(wpm, pending))
         self._tick()
         self.toggle.set_icon_name("media-playback-start-symbolic" if self._paused
                                   else "media-playback-pause-symbolic")
@@ -358,13 +350,27 @@ class ControlWindow:
         self.stop.set_sensitive(pending > 0 or bool(self._tokens))
         self.wpm.set(wpm)
         self.pause.set(int(state.get("pause_ms") or 0))
-        self.volume.set(round(volume * 100))
-        voice = state.get("voice")
-        if voice in self._voice_ids and time.monotonic() >= self._voice_hold_until:
+        self.volume.set(round(float(state.get("volume") if state.get("volume") is not None else 1.0) * 100))
+        self._sync_voice(state.get("voice"))
+
+    def _status_text(self, wpm: int, pending: int) -> str:
+        if self._loading:
+            return f"loading voice · {pending} queued"
+        if self._paused:
+            return f"paused · {wpm} wpm · {pending} queued"
+        if self._synthesizing:
+            return f"preparing · {wpm} wpm · {pending} queued"
+        if self._tokens:
+            return f"speaking · {wpm} wpm · {pending} queued"
+        return f"idle · {wpm} wpm · {pending} queued"
+
+    def _sync_voice(self, voice: str | None) -> None:
+        if voice not in self._voice_ids or time.monotonic() < self._voice_hold_until:
+            return
+        idx = self._voice_ids.index(voice)
+        if self.voice.get_selected() != idx:
             self._voice_hold_until = time.monotonic() + ECHO_HOLD_S
-            idx = self._voice_ids.index(voice)
-            if self.voice.get_selected() != idx:
-                self.voice.set_selected(idx)
+            self.voice.set_selected(idx)
 
     def _tick(self) -> bool:
         """Advance the displayed word on the local clock between /state polls."""
