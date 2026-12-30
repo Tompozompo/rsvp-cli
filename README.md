@@ -1,9 +1,31 @@
-# rsvp — terminal RSVP reader with synced speech
+# rsvp — RSVP speed reader with synced speech
 
-Shows one word at a time (pivot-aligned) while an audio voice reads the same
-sentence. The **audio clock is the master clock**: word timestamps come out of
-the speech synthesizer together with the PCM, so the word on screen is the word
-being spoken — no timer interpolation, no boundary-event guessing.
+A terminal reader, a local HTTP bridge, a GTK4 control window and a tray icon.
+One word at a time, pivot-aligned, while a voice reads the same sentence. The
+**audio clock is the master clock**: word timestamps come out of the speech
+synthesizer together with the PCM, so the word on screen is the word being
+spoken — no timer interpolation, no boundary-event guessing.
+
+## Install
+
+Linux (Ubuntu), Python 3.12+:
+
+```
+sudo apt install libespeak-ng1 librubberband3 python3-gi python3-gi-cairo \
+                 gir1.2-gtk-4.0 python3-dbus
+pip install numpy sounddevice piper-tts dbus-python
+
+git clone https://github.com/tompozompo/rsvp-cli && cd rsvp-cli
+```
+
+Optional piper voices (the good ones) go in `~/.local/share/rsvp/voices`:
+
+```
+python3 -m piper.download_voices --download-dir ~/.local/share/rsvp/voices en_GB-cori-high
+```
+
+Only four curated models are offered in the picker (`cori`, `lessac`, `ryan`,
+`alan`); espeak-ng is the built-in fallback and always available.
 
 ## Run
 
@@ -15,12 +37,27 @@ python3 -m rsvp --serve --watch-lumo # also speak each finished Lumo desktop rep
 curl -X POST --data-binary 'hello' http://127.0.0.1:8766/say
 ```
 
+Run the bridge and its front ends as systemd user units (replace the paths in
+the `deploy-*` files with your clone location):
+
+```
+cp deploy-rsvp-serve.service deploy-rsvp-tray.service ~/.config/systemd/user/
+systemctl --user enable --now rsvp-serve rsvp-tray
+```
+
 `rsvp/tray.py` (`rsvp-tray.service`) is a StatusNotifierItem tray icon: it shows
 only while the bridge answers and exposes Pause/Play, Stop, Controls, Restart
 and Quit. `rsvp/window.py` is the GTK4 control window (also in the app grid as
-"RSVP Reader"): live word, progress, Pause/Play, Stop, Restart, WPM, voice and
-volume. Volume is applied as a gain on the PCM blocks in `Player`, so it
-changes mid-utterance; `POST /volume {"volume": 0..1}` sets it.
+"RSVP Reader", via `deploy-rsvp-window.desktop`): live word, progress,
+Pause/Play, Stop, Restart, WPM, voice and volume. Volume is applied as a gain
+on the PCM blocks in `Player`, so it changes mid-utterance;
+`POST /volume {"volume": 0..1}` sets it.
+
+Settings (`wpm`, `voice`, `volume`, `pause_ms`) persist in
+`~/.local/share/rsvp/config.json`; set them from the window or with
+`curl -X POST -H 'Content-Type: application/json' -d '{"wpm": 450}' http://127.0.0.1:8766/config`.
+Keyboard in the window: space play/pause, `p`/`n` previous/next sentence,
+`r` restart utterance, `m` mute.
 
 `--serve` also speaks MCP: `POST /mcp` (JSON-RPC 2.0) exposes a `speak` tool,
 so an MCP client (Lumo desktop: add an HTTP server at
